@@ -54,13 +54,15 @@ def check_pdf(pdf: Path, expected_pages: int) -> None:
 
 def run(cmd: list[str]) -> None:
     print("+", " ".join(cmd), flush=True)
-    completed = subprocess.run(cmd, timeout=120, capture_output=True, text=True)
+    completed = subprocess.run(cmd, timeout=120, capture_output=True, encoding="utf-8", errors="replace")
     print(completed.stdout, completed.stderr, sep="\n")
     if completed.returncode != 0:
         raise SystemExit(f"Uygulama {completed.returncode} koduyla çıktı")
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")  # Windows CI'da çıktı cp1252 olabilir
     executable = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)

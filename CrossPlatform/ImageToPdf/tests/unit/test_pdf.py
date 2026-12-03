@@ -203,3 +203,48 @@ def test_cli_converts_in_given_order(tmp_path, capsys):
 
 def test_cli_without_images_fails(tmp_path):
     assert main([str(tmp_path), "-o", str(tmp_path / "o.pdf")]) == 2
+
+
+# --- Açılış dosyaları (macOS çift ekleme) ve çıktı kodlaması ---
+
+def test_launch_filter_swallows_one_open_event_per_argument(tmp_path):
+    import os
+
+    from image_to_pdf.app import LaunchFileFilter
+
+    real = tmp_path / "gerçek"
+    real.mkdir()
+    image = real / "a.jpg"
+    image.write_bytes(b"")
+    link = tmp_path / "bağlantı"  # macOS'ta /var → /private/var gibi
+    try:
+        os.symlink(real, link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        link = real
+    filt = LaunchFileFilter([str(link / "a.jpg"), str(image)], now=0)
+    assert filt.accept(str(image), now=1) is False
+    assert filt.accept(str(link / "a.jpg"), now=1) is False
+    assert filt.accept(str(image), now=1) is True  # üçüncü açma gerçek bir istek
+    assert filt.accept(str(tmp_path / "b.jpg"), now=1) is True
+
+
+def test_launch_filter_expires():
+    from image_to_pdf.app import LaunchFileFilter
+
+    filt = LaunchFileFilter(["x.jpg"], now=0, window=10)
+    assert filt.accept("x.jpg", now=11) is True
+
+
+def test_cli_survives_non_utf8_output(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    Image.new("RGB", (20, 20), RED).save(tmp_path / "ğ.png")
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252",
+           "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src")}
+    result = subprocess.run([sys.executable, "-m", "image_to_pdf", str(tmp_path / "ğ.png"), "-o",
+                             str(tmp_path / "çıktı.pdf")], env=env, capture_output=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "çıktı.pdf").exists()

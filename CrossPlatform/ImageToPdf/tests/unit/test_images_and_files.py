@@ -42,7 +42,7 @@ def test_animated_gif_is_a_single_page(tmp_path, quad):
 
 def test_probe_rejects_non_images(tmp_path):
     path = tmp_path / "fake.jpg"
-    path.write_text("bu bir görsel değil")
+    path.write_text("bu bir görsel değil", encoding="utf-8")
     with pytest.raises(UnsupportedImageError):
         probe(path)
 

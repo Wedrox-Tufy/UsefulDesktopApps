@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
+import time
+from collections import Counter
 from pathlib import Path
 
 from . import APP_DISPLAY_NAME, APP_NAME, ORGANIZATION, __version__
@@ -41,6 +44,41 @@ def _clean_argv(argv: list[str]) -> list[str]:
     return [arg for arg in argv if not arg.startswith("-psn_")]
 
 
+def _tolerant_streams() -> None:
+    """Windows'ta yönlendirilmiş çıktı cp1252 olabilir; Türkçe karakter/ok işareti yüzünden çökmesin."""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(errors="replace")
+            except (OSError, ValueError):
+                pass
+
+
+def _real(path: str | Path) -> str:
+    return os.path.normcase(os.path.realpath(os.path.abspath(path)))
+
+
+class LaunchFileFilter:
+    """macOS, komut satırı argümanlarındaki dosyaları ayrıca "dosya aç" olayı olarak da gönderir.
+
+    Açılışta argümanla verilen her dosya için ilk eşleşen olay yutulur; böylece dosyalar iki kez eklenmez.
+    Süre dolunca (ör. kullanıcı aynı dosyayı daha sonra Finder'dan açarsa) filtre devre dışı kalır.
+    """
+
+    def __init__(self, paths, now: float | None = None, window: float = 10.0) -> None:
+        self._remaining = Counter(_real(p) for p in paths)
+        self._deadline = (time.monotonic() if now is None else now) + window
+
+    def accept(self, path: str, now: float | None = None) -> bool:
+        if (time.monotonic() if now is None else now) > self._deadline:
+            return True
+        key = _real(path)
+        if self._remaining[key] > 0:
+            self._remaining[key] -= 1
+            return False
+        return True
+
+
 def run_cli(args: argparse.Namespace) -> int:
     from .core.converter import ConversionError, PageSource, convert
     from .core.files import probe_all
@@ -75,15 +113,17 @@ def run_gui(args: argparse.Namespace) -> int:
 
         files_opened = Signal(list)
 
-        def __init__(self, argv) -> None:
+        def __init__(self, argv, launch_files) -> None:
             super().__init__(argv)
+            self._launch_filter = LaunchFileFilter(launch_files)
             self._pending: list[str] = []
             self._flush = QTimer(self, singleShot=True, interval=150, timeout=self._emit_pending)
 
         def event(self, event) -> bool:
             if event.type() == QEvent.Type.FileOpen and event.file():
-                self._pending.append(event.file())
-                self._flush.start()
+                if self._launch_filter.accept(event.file()):
+                    self._pending.append(event.file())
+                    self._flush.start()
                 return True
             return super().event(event)
 
@@ -91,7 +131,7 @@ def run_gui(args: argparse.Namespace) -> int:
             files, self._pending = self._pending, []
             self.files_opened.emit(files)
 
-    app = Application(sys.argv[:1])
+    app = Application(sys.argv[:1], args.files)
     app.setOrganizationName(ORGANIZATION)
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_DISPLAY_NAME)
@@ -145,6 +185,7 @@ def _smoke_test(app, window, args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _tolerant_streams()
     args = build_parser().parse_args(_clean_argv(sys.argv[1:] if argv is None else argv))
     if args.output and not args.smoke_test:
         return run_cli(args)
