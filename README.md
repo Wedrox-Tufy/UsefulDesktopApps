@@ -8,9 +8,10 @@ kendi alt klasöründe durur.
 ```
 UsefulDesktopApps/
 ├── Windows/                 # Windows uygulamaları
-│   └── MouseJiggler/
-│       ├── README.md        # uygulamanın kendi açıklaması ve kurulumu
-│       └── ...              # kaynak kod, build script'i, testler
+│   ├── MouseJiggler/
+│   │   ├── README.md        # uygulamanın kendi açıklaması ve kurulumu
+│   │   └── ...              # kaynak kod, build script'i, testler
+│   └── ForceDelete/
 ├── MacOS/                   # macOS uygulamaları
 │   └── README.md
 ├── CrossPlatform/           # birden fazla işletim sisteminde çalışan uygulamalar
@@ -37,6 +38,7 @@ UsefulDesktopApps/
 | Uygulama | Platform | Açıklama |
 |---|---|---|
 | [MouseJiggler](Windows/MouseJiggler) | Windows | Bilgisayar boştayken fareyi fark edilmeyecek kadar oynatır, ekranın kapanmasını ve uykuya geçmeyi engeller. Sistem tepsisinden yönetilir. |
+| [ForceDelete](Windows/ForceDelete) | Windows | Gezgin'in silemediği dosya ve klasörleri sağ tık › *Kilidi aç ve sil* ile güvenli yoldan siler: kullanan programı bulup kapatır, izin/uzun yol/ayrılmış ad sorunlarını çözer, gerekirse yeniden başlatınca siler. Sistem konumlarına dokunmaz. |
 | [ClipboardManager](CrossPlatform/ClipboardManager) | Windows, macOS | Kopyalanan metinlerin şifreli, kalıcı geçmişini tutar; kısayolla açılan pencereden arayıp seçilen içeriği etkin uygulamaya yapıştırır. Tepsiden / menü çubuğundan yönetilir. |
 | [ImageToPdf](CrossPlatform/ImageToPdf) | Windows, macOS | Görselleri (JPEG, PNG, HEIC, WebP, TIFF…) istenen sırayla tek bir PDF'te birleştirir; sürükle-bırak ile sıralama, döndürme, sayfa boyutu/kenar boşluğu/kalite seçenekleri. |
 
