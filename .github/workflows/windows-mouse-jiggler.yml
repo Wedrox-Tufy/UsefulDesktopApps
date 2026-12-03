@@ -1,0 +1,31 @@
+name: Windows - MouseJiggler
+
+on:
+  push:
+    paths:
+      - "Windows/MouseJiggler/**"
+      - ".github/workflows/windows-mouse-jiggler.yml"
+  pull_request:
+    paths:
+      - "Windows/MouseJiggler/**"
+      - ".github/workflows/windows-mouse-jiggler.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: Windows/MouseJiggler
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - run: python -m unittest -v
+      - run: python -m PyInstaller --onefile --noconsole --name MouseJiggler --clean jiggler.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MouseJiggler
+          path: Windows/MouseJiggler/dist/MouseJiggler.exe
