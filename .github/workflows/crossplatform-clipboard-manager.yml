@@ -1,0 +1,84 @@
+name: CrossPlatform - ClipboardManager
+
+on:
+  push:
+    paths:
+      - "CrossPlatform/ClipboardManager/**"
+      - ".github/workflows/crossplatform-clipboard-manager.yml"
+  pull_request:
+    paths:
+      - "CrossPlatform/ClipboardManager/**"
+      - ".github/workflows/crossplatform-clipboard-manager.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: CrossPlatform/ClipboardManager
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-dev.txt
+
+      # Birim + entegrasyon testleri (Qt arayüzü dahil), ekransız ve deterministik.
+      - name: Unit & integration tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest tests/unit tests/integration -v -p no:cacheprovider
+
+      # Bu işletim sisteminin gerçek API'leriyle (pano, kısayol, odak, yapıştırma) platform testleri.
+      - name: Platform tests
+        run: python -m pytest tests/platform -v -rs -p no:cacheprovider
+
+      - name: Install Inno Setup (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build packages
+        run: python build.py
+
+      - name: Smoke test packaged app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $data = Join-Path $env:RUNNER_TEMP "cm-smoke"
+          $p = Start-Process -FilePath "dist\ClipboardManager\ClipboardManager.exe" -ArgumentList "--data-dir", $data, "--smoke-test", "4" -PassThru -Wait
+          Get-Content (Join-Path $data "logs\clipboard-manager.log")
+          if ($p.ExitCode -ne 0) { throw "Uygulama $($p.ExitCode) koduyla çıktı" }
+          if (-not (Select-String -Path (Join-Path $data "logs\clipboard-manager.log") -Pattern "Duman testi" -Quiet)) { throw "Duman testi tamamlanmadı" }
+
+      - name: Smoke test packaged app (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: |
+          dist/ClipboardManager.app/Contents/MacOS/ClipboardManager --data-dir "$RUNNER_TEMP/cm-smoke" --smoke-test 4
+          cat "$RUNNER_TEMP/cm-smoke/logs/clipboard-manager.log"
+          grep -q "Duman testi" "$RUNNER_TEMP/cm-smoke/logs/clipboard-manager.log"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClipboardManager-${{ matrix.name }}
+          path: |
+            CrossPlatform/ClipboardManager/dist/*.exe
+            CrossPlatform/ClipboardManager/dist/*.zip
+            CrossPlatform/ClipboardManager/dist/*.dmg
+          if-no-files-found: error
