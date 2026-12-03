@@ -112,6 +112,7 @@ def check_gui(exe: str, folder: Path) -> None:
 
 
 def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")  # CI konsolu cp1252; Türkçe karakterler ve ✓ için
     exe = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
