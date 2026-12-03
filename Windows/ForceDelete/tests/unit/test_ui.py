@@ -82,12 +82,22 @@ class FakeBackend:
         self.menu = False
 
 
+@pytest.fixture(scope="module")
+def tk_root():
+    # Tek bir Tk yorumlayıcısı: Windows'ta art arda çok sayıda tk.Tk() oluşturmak zaman zaman
+    # "invalid command name tcl_findLibrary" hatası veriyor. Her pencere bir Toplevel olur.
+    root = tk.Tk()
+    root.withdraw()
+    yield root
+    root.destroy()
+
+
 @pytest.fixture
-def make_window():
+def make_window(tk_root):
     created = []
 
     def factory(paths, backend=None, **kwargs):
-        root = tk.Tk()
+        root = tk.Toplevel(tk_root)
         backend = backend or FakeBackend()
         window = main_window.MainWindow(root, backend, paths, **kwargs)
         window._ask = lambda *a, **k: True
@@ -219,9 +229,9 @@ def test_paths_from_second_instance(make_window):
     assert status_of(window, r"D:\yeni.txt") == "Hazır"
 
 
-def test_smoke_mode_writes_report_and_closes(tmp_path):
+def test_smoke_mode_writes_report_and_closes(tmp_path, tk_root):
     report = tmp_path / "r.json"
-    root = tk.Tk()
+    root = tk.Toplevel(tk_root)
     window = main_window.MainWindow(root, FakeBackend(), [r"C:\a.txt"], smoke_report=str(report))
     deadline = time.monotonic() + 5
     while not window._closed and time.monotonic() < deadline:
