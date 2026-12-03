@@ -1,0 +1,1 @@
+# Çalışma zamanı bağımlılığı yok: yalnızca Python standart kütüphanesi (tkinter, ctypes, winreg).
