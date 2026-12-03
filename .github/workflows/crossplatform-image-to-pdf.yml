@@ -1,0 +1,70 @@
+name: CrossPlatform - ImageToPdf
+
+on:
+  push:
+    paths:
+      - "CrossPlatform/ImageToPdf/**"
+      - ".github/workflows/crossplatform-image-to-pdf.yml"
+  pull_request:
+    paths:
+      - "CrossPlatform/ImageToPdf/**"
+      - ".github/workflows/crossplatform-image-to-pdf.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            executable: dist/ImageToPdf/ImageToPdf.exe
+          - name: macOS
+            os: macos-latest
+            executable: dist/ImageToPdf.app/Contents/MacOS/ImageToPdf
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: CrossPlatform/ImageToPdf
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-dev.txt
+
+      # Birim + entegrasyon testleri (Qt arayüzü dahil), ekransız ve deterministik.
+      # PDF'ler pypdfium2 ile render edilip piksel düzeyinde doğrulanır.
+      - name: Unit & integration tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -v -p no:cacheprovider
+
+      - name: Install Inno Setup (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build packages
+        run: python build.py
+
+      # Paketlenmiş uygulamayı gerçek JPEG (EXIF), PNG, HEIC ve çok sayfalı TIFF ile hem komut satırından
+      # hem de arayüz üzerinden çalıştırıp ürettiği PDF'leri doğrular.
+      - name: Smoke test packaged app
+        timeout-minutes: 5
+        run: python scripts/smoke_test.py ${{ matrix.executable }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ImageToPdf-${{ matrix.name }}
+          path: |
+            CrossPlatform/ImageToPdf/dist/*.exe
+            CrossPlatform/ImageToPdf/dist/*.zip
+            CrossPlatform/ImageToPdf/dist/*.dmg
+          if-no-files-found: error

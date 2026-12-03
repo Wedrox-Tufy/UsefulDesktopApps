@@ -14,7 +14,8 @@ UsefulDesktopApps/
 ├── MacOS/                   # macOS uygulamaları
 │   └── README.md
 ├── CrossPlatform/           # birden fazla işletim sisteminde çalışan uygulamalar
-│   └── ClipboardManager/
+│   ├── ClipboardManager/
+│   └── ImageToPdf/
 └── .github/workflows/       # her uygulamanın derleme/test iş akışı
 ```
 
@@ -37,6 +38,7 @@ UsefulDesktopApps/
 |---|---|---|
 | [MouseJiggler](Windows/MouseJiggler) | Windows | Bilgisayar boştayken fareyi fark edilmeyecek kadar oynatır, ekranın kapanmasını ve uykuya geçmeyi engeller. Sistem tepsisinden yönetilir. |
 | [ClipboardManager](CrossPlatform/ClipboardManager) | Windows, macOS | Kopyalanan metinlerin şifreli, kalıcı geçmişini tutar; kısayolla açılan pencereden arayıp seçilen içeriği etkin uygulamaya yapıştırır. Tepsiden / menü çubuğundan yönetilir. |
+| [ImageToPdf](CrossPlatform/ImageToPdf) | Windows, macOS | Görselleri (JPEG, PNG, HEIC, WebP, TIFF…) istenen sırayla tek bir PDF'te birleştirir; sürükle-bırak ile sıralama, döndürme, sayfa boyutu/kenar boşluğu/kalite seçenekleri. |
 
 ## Lisans
 
