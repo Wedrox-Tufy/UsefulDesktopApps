@@ -14,15 +14,15 @@ from force_delete.core.models import Locker, LockerKind, Status
 def tree(tmp_path):
     root = tmp_path / "silinecek"
     (root / "alt" / "derin").mkdir(parents=True)
-    (root / "a.txt").write_text("a")
+    (root / "a.txt").write_text("a", encoding="utf-8")
     (root / "alt" / "b.bin").write_bytes(b"\0" * 10)
-    (root / "alt" / "derin" / "c.txt").write_text("c")
+    (root / "alt" / "derin" / "c.txt").write_text("c", encoding="utf-8")
     return root
 
 
 def test_permanent_delete_file(tmp_path):
     target = tmp_path / "rapor.docx"
-    target.write_text("x")
+    target.write_text("x", encoding="utf-8")
     result = deleter.delete(str(target), permanent=True)
     assert result.status == Status.DELETED
     assert not target.exists()
@@ -59,17 +59,17 @@ def test_very_deep_tree_without_recursion_error(tmp_path):
 def test_links_are_not_followed(tmp_path, tree):
     outside = tmp_path / "dokunma"
     outside.mkdir()
-    (outside / "onemli.txt").write_text("kalmalı")
+    (outside / "onemli.txt").write_text("kalmalı", encoding="utf-8")
     os.symlink(outside, tree / "baglanti")
     os.symlink(outside / "onemli.txt", tree / "dosya-baglanti")
     result = deleter.delete(str(tree), permanent=True)
     assert result.status == Status.DELETED
-    assert (outside / "onemli.txt").read_text() == "kalmalı"
+    assert (outside / "onemli.txt").read_text(encoding="utf-8") == "kalmalı"
 
 
 def test_protected_item_is_never_deleted(tmp_path, monkeypatch):
     target = tmp_path / "sistem.dat"
-    target.write_text("x")
+    target.write_text("x", encoding="utf-8")
     monkeypatch.setattr(paths, "protection_reason", lambda *a, **k: "Windows sistem klasörü")
     for result in (deleter.delete(str(target), True), deleter.delete(str(target), False),
                    deleter.schedule_on_reboot(str(target))):
@@ -134,7 +134,7 @@ def test_locked_file_reports_lockers(tree, monkeypatch):
 
 def test_locked_without_known_locker_suggests_reboot(tmp_path, monkeypatch):
     target = tmp_path / "kilitli.db"
-    target.write_text("x")
+    target.write_text("x", encoding="utf-8")
     _fail_on(monkeypatch, "kilitli.db", OSError(errno.EBUSY, "Kullanımda"))
     monkeypatch.setattr(lockers, "find_lockers", lambda files: [])
     result = deleter.delete(str(target), permanent=True)
@@ -157,7 +157,7 @@ def test_inspect_missing(tmp_path):
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows dışı davranış")
 def test_recycle_and_reboot_are_windows_only(tmp_path):
     target = tmp_path / "x.txt"
-    target.write_text("x")
+    target.write_text("x", encoding="utf-8")
     assert deleter.delete(str(target), permanent=False).status == Status.NEEDS_PERMANENT
     assert deleter.schedule_on_reboot(str(target)).status in (Status.FAILED, Status.NEEDS_ADMIN)
     assert target.exists()

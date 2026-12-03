@@ -48,7 +48,7 @@ def _locker_for(pid, found):
 
 def test_restart_manager_finds_locking_process(tmp_path, holder):
     target = tmp_path / "kilitli.txt"
-    target.write_text("x")
+    target.write_text("x", encoding="utf-8")
     proc = holder(target)
     found = lockers.find_lockers([paths.native(str(target))])
     locker = _locker_for(proc.pid, found)
@@ -59,7 +59,7 @@ def test_restart_manager_finds_locking_process(tmp_path, holder):
 
 def test_locked_file_flow(tmp_path, holder):
     target = tmp_path / "rapor.docx"
-    target.write_text("x")
+    target.write_text("x", encoding="utf-8")
     proc = holder(target)
 
     info = deleter.inspect(str(target))
@@ -84,9 +84,9 @@ def test_locked_file_flow(tmp_path, holder):
 def test_locked_file_inside_folder_and_recycle(tmp_path, holder):
     folder = tmp_path / "klasör"
     (folder / "alt").mkdir(parents=True)
-    (folder / "serbest.txt").write_text("x")
+    (folder / "serbest.txt").write_text("x", encoding="utf-8")
     locked = folder / "alt" / "kilitli.log"
-    locked.write_text("x")
+    locked.write_text("x", encoding="utf-8")
     proc = holder(locked)
 
     result = deleter.delete(str(folder), permanent=False)
@@ -103,7 +103,7 @@ def test_locked_file_inside_folder_and_recycle(tmp_path, holder):
 
 def test_pid_reuse_protection(tmp_path, holder):
     target = tmp_path / "x.txt"
-    target.write_text("x")
+    target.write_text("x", encoding="utf-8")
     proc = holder(target)
     locker = _locker_for(proc.pid, lockers.find_lockers([paths.native(str(target))]))
     from dataclasses import replace
@@ -125,7 +125,7 @@ def test_critical_and_service_lockers_are_refused():
 def test_readonly_file_is_deleted_and_recycled(tmp_path):
     for permanent, expected in ((True, Status.DELETED), (False, Status.RECYCLED)):
         target = tmp_path / f"salt-okunur-{permanent}.txt"
-        target.write_text("x")
+        target.write_text("x", encoding="utf-8")
         os.chmod(target, 0o444)
         result = deleter.delete(str(target), permanent)
         assert result.status == expected, result.message
@@ -167,7 +167,7 @@ def test_long_path(tmp_path):
 def test_junction_target_survives(tmp_path):
     outside = tmp_path / "dokunma"
     outside.mkdir()
-    (outside / "onemli.txt").write_text("kalmalı")
+    (outside / "onemli.txt").write_text("kalmalı", encoding="utf-8")
     folder = tmp_path / "silinecek"
     folder.mkdir()
     subprocess.run(["cmd", "/c", "mklink", "/J", str(folder / "baglanti"), str(outside)], check=True,
@@ -175,7 +175,7 @@ def test_junction_target_survives(tmp_path):
     assert (folder / "baglanti" / "onemli.txt").exists()
     result = deleter.delete(str(folder), permanent=True)
     assert result.status == Status.DELETED, result.message
-    assert (outside / "onemli.txt").read_text() == "kalmalı"
+    assert (outside / "onemli.txt").read_text(encoding="utf-8") == "kalmalı"
 
 
 def _icacls(*args):
@@ -186,15 +186,20 @@ def _icacls(*args):
 def test_access_denied_is_fixed_by_taking_ownership(tmp_path):
     folder = tmp_path / "erisilemez"
     folder.mkdir()
-    (folder / "gizli.txt").write_text("x")
+    (folder / "gizli.txt").write_text("x", encoding="utf-8")
     # Yalnızca SYSTEM erişebilsin ve sahibi SYSTEM olsun.
     secret = folder / "gizli.txt"
     _icacls(str(secret), "/setowner", "*S-1-5-18")
     _icacls(str(folder), "/setowner", "*S-1-5-18")
     _icacls(str(secret), "/inheritance:r", "/grant:r", "*S-1-5-18:F")
     _icacls(str(folder), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F")
-    with pytest.raises(PermissionError):
-        os.listdir(folder)
+    try:
+        with open(secret, encoding="utf-8") as fh:
+            fh.read()
+    except PermissionError:
+        pass
+    else:
+        pytest.skip("bu ortamda yönetici ACL'leri atlayabiliyor; erişim reddi oluşturulamadı")
     result = deleter.delete(str(folder), permanent=True)
     assert result.status == Status.DELETED, result.message
     assert not folder.exists()
@@ -245,7 +250,7 @@ def _remove_pending(marker):
 def test_schedule_on_reboot_orders_children_first(tmp_path):
     folder = tmp_path / f"acilista-{uuid.uuid4().hex[:6]}"
     (folder / "alt").mkdir(parents=True)
-    (folder / "alt" / "a.txt").write_text("x")
+    (folder / "alt" / "a.txt").write_text("x", encoding="utf-8")
     try:
         result = deleter.schedule_on_reboot(str(folder))
         assert result.status == Status.SCHEDULED, result.message
