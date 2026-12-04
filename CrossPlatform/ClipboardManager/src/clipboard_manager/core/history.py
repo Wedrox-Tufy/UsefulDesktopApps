@@ -55,7 +55,8 @@ class HistoryService:
 
     # -- Okuma ------------------------------------------------------------ #
     def load(self) -> None:
-        self._entries = sorted(self._repo.load_all(), key=lambda e: e.last_used_at, reverse=True)
+        # Aynı zaman damgasında (ör. Windows'ta kaba saat çözünürlüğü) daha yüksek id daha yenidir.
+        self._entries = sorted(self._repo.load_all(), key=lambda e: (e.last_used_at, e.id or 0), reverse=True)
         self._by_digest = {e.digest: e for e in self._entries}
         self.enforce_limits(notify=False)
         self._notify()

@@ -89,7 +89,7 @@ class SqliteHistoryRepository:
     def load_all(self) -> list[ClipEntry]:
         rows = self._conn.execute(
             "SELECT id, kind, digest, payload, meta, pinned, copy_count, created_at, last_used_at "
-            "FROM entries ORDER BY last_used_at DESC"
+            "FROM entries ORDER BY last_used_at DESC, id DESC"
         ).fetchall()
         entries: list[ClipEntry] = []
         broken: list[int] = []

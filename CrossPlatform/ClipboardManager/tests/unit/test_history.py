@@ -139,3 +139,13 @@ def test_default_limit_keeps_25_newest_unpinned(repo, cipher, clock):
     assert h.unpinned_count == 25
     assert all(e in h.entries for e in pinned)  # sabitlenmişler sayılmaz ve silinmez
     assert len(repo.rows) == 28
+
+
+def test_load_breaks_timestamp_ties_by_id(repo, cipher, clock):
+    # Windows'ta ardışık kopyalar aynı zaman damgasını alabilir; sıra yine korunmalı.
+    h1 = HistoryService(repo, cipher.digest, max_entries=10, clock=clock)
+    for t in ("a", "b", "c", "d"):
+        h1.add(TextContent(t))  # saat ilerlemiyor
+    h2 = HistoryService(repo, cipher.digest, max_entries=2, clock=clock)
+    h2.load()
+    assert texts(h2) == ["d", "c"]
