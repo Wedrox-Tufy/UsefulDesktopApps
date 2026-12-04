@@ -1,0 +1,10 @@
+[project]
+name = "force-delete"
+version = "0.1.0"
+description = "Gezgin'de silinemeyen dosya ve klasörleri güvenli yoldan silen Windows aracı"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

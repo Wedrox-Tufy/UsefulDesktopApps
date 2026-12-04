@@ -1,0 +1,54 @@
+name: Windows - ForceDelete
+
+on:
+  push:
+    paths:
+      - "Windows/ForceDelete/**"
+      - ".github/workflows/windows-force-delete.yml"
+  pull_request:
+    paths:
+      - "Windows/ForceDelete/**"
+      - ".github/workflows/windows-force-delete.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: Windows/ForceDelete
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-dev.txt
+
+      # Birim testleri + gerçek Windows API'leriyle entegrasyon testleri (kilitli dosya, uzun yol, izinler,
+      # yeniden başlatınca silme, sağ tık kaydı) ve tkinter arayüz testleri.
+      - name: Tests
+        run: python -m pytest -v -p no:cacheprovider
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build packages
+        run: python build.py
+
+      # Paketlenmiş .exe'yi gerçek kilitli dosya, uzun yol ve arayüz senaryolarıyla çalıştırır.
+      - name: Smoke test packaged app
+        timeout-minutes: 5
+        run: python scripts/smoke_test.py dist/ForceDelete/ForceDelete.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ForceDelete-Windows
+          path: |
+            Windows/ForceDelete/dist/*.exe
+            Windows/ForceDelete/dist/*.zip
+          if-no-files-found: error

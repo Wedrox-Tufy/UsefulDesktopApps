@@ -3,4 +3,6 @@ build/
 dist/
 *.spec
 !CrossPlatform/ClipboardManager/ClipboardManager.spec
+!CrossPlatform/ImageToPdf/ImageToPdf.spec
+!Windows/ForceDelete/ForceDelete.spec
 .DS_Store

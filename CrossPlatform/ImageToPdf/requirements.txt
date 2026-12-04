@@ -1,0 +1,4 @@
+# Çalışma zamanı bağımlılıkları
+PySide6-Essentials>=6.8,<7
+Pillow>=11
+pillow-heif>=0.20
