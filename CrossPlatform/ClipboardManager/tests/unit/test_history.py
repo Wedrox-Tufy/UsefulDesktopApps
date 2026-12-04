@@ -123,3 +123,19 @@ def test_load_sorts_and_enforces_limits(repo, cipher, clock):
     h2.load()
     assert texts(h2) == ["e", "d"]
     assert len(repo.rows) == 2
+
+
+def test_default_limit_keeps_25_newest_unpinned(repo, cipher, clock):
+    from clipboard_manager.core.settings import DEFAULT_MAX_ENTRIES
+
+    h = HistoryService(repo, cipher.digest, max_entries=DEFAULT_MAX_ENTRIES, clock=clock)
+    pinned = [add(h, clock, f"sabit {i}") for i in range(3)]
+    for e in pinned:
+        h.set_pinned(e.id, True)
+    for i in range(40):
+        add(h, clock, f"kayıt {i}")
+    unpinned = [e.content.text for e in h.entries if not e.pinned]
+    assert unpinned == [f"kayıt {i}" for i in range(39, 14, -1)]  # en yeni 25; en eski 15 silindi
+    assert h.unpinned_count == 25
+    assert all(e in h.entries for e in pinned)  # sabitlenmişler sayılmaz ve silinmez
+    assert len(repo.rows) == 28

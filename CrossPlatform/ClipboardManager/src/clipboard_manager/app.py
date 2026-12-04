@@ -114,6 +114,7 @@ class AppController(QObject):
         self.popup.deleteRequested.connect(self.history.delete)
         self.popup.dismissed.connect(self.paste_controller.cancel)
         self.popup.settingsRequested.connect(self.show_settings)
+        self.popup.clearUnpinnedRequested.connect(lambda: self.clear_history(include_pinned=False))
         QGuiApplication.styleHints().colorSchemeChanged.connect(self._on_system_scheme_changed)
 
         self.tray = TrayController(self.os_name, self)
@@ -263,9 +264,11 @@ class AppController(QObject):
             log.exception("Veritabanı sıkıştırılamadı")
         log.info("Geçmiş temizlendi (%d kayıt)", removed)
 
-    def clear_history_interactive(self) -> None:
-        include_pinned = confirm_clear_history(None)
-        if include_pinned is not None:
+    def clear_history_interactive(self, include_pinned: bool) -> None:
+        count = len(self.history) if include_pinned else self.history.unpinned_count
+        if count == 0:
+            return
+        if confirm_clear_history(None, include_pinned, count):
             self.clear_history(include_pinned)
 
     # ------------------------------------------------------------------ #
@@ -347,6 +350,7 @@ class AppController(QObject):
         self.tray.update_state(
             paused=self.policy.paused, paused_until=self.policy.paused_until,
             hotkey_label="" if self.hotkey_error else self.hotkey_label(), count=len(self.history),
+            unpinned=self.history.unpinned_count,
         )
 
     def _on_system_scheme_changed(self, *_args) -> None:

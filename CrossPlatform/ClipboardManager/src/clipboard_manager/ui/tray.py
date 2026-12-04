@@ -19,7 +19,7 @@ PAUSE_CHOICES = [(15 * 60, "15 dakika"), (60 * 60, "1 saat"), (8 * 60 * 60, "8 s
 class TrayController(QObject):
     showHistory = Signal()
     showSettings = Signal()
-    clearHistory = Signal()
+    clearHistory = Signal(bool)  # True: sabitlenmişler dahil
     pauseFor = Signal(int)  # saniye
     pauseIndefinitely = Signal()
     resume = Signal()
@@ -52,14 +52,18 @@ class TrayController(QObject):
         self.menu.addAction(self.resume_action)
         self.menu.addSeparator()
 
+        self.clear_unpinned_action = self.menu.addAction(
+            "Sabitlenenler hariç temizle…", lambda: self.clearHistory.emit(False)
+        )
+        self.clear_all_action = self.menu.addAction("Tümünü temizle…", lambda: self.clearHistory.emit(True))
+        self.menu.addSeparator()
         self.menu.addAction("Ayarlar…", self.showSettings.emit)
-        self.menu.addAction("Geçmişi temizle…", self.clearHistory.emit)
         self.menu.addSeparator()
         self.menu.addAction("Çıkış", self.quit.emit)
 
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self._on_activated)
-        self.update_state(paused=False, paused_until=None, hotkey_label="", count=0)
+        self.update_state(paused=False, paused_until=None, hotkey_label="", count=0, unpinned=0)
 
     def show(self) -> None:
         self.tray.show()
@@ -72,7 +76,11 @@ class TrayController(QObject):
         if self.os_name != MACOS and reason == QSystemTrayIcon.ActivationReason.Trigger:
             self.showHistory.emit()
 
-    def update_state(self, paused: bool, paused_until: Optional[float], hotkey_label: str, count: int) -> None:
+    def update_state(
+        self, paused: bool, paused_until: Optional[float], hotkey_label: str, count: int, unpinned: int
+    ) -> None:
+        self.clear_unpinned_action.setEnabled(unpinned > 0)
+        self.clear_all_action.setEnabled(count > 0)
         self.tray.setIcon(app_icon(paused=paused, template=self.os_name == MACOS))
         self.show_action.setText(f"Geçmişi göster\t{hotkey_label}" if hotkey_label else "Geçmişi göster")
         if paused and paused_until:

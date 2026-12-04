@@ -32,7 +32,7 @@ class HistoryService:
         repository: HistoryRepository,
         digester: Callable[[ClipContent], bytes],
         *,
-        max_entries: int = 500,
+        max_entries: int = 25,
         retention_days: int = 0,
         clock: Callable[[], float] = time.time,
     ):
@@ -67,6 +67,10 @@ class HistoryService:
 
     def __len__(self) -> int:
         return len(self._entries)
+
+    @property
+    def unpinned_count(self) -> int:
+        return sum(1 for e in self._entries if not e.pinned)
 
     def get(self, entry_id: int) -> Optional[ClipEntry]:
         return next((e for e in self._entries if e.id == entry_id), None)

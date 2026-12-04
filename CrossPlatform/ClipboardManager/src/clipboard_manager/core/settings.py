@@ -16,7 +16,10 @@ log = logging.getLogger(__name__)
 
 SETTINGS_VERSION = 1
 
-MAX_ENTRIES_RANGE = (10, 10_000)
+# Sabitlenmemiş kayıt sınırı. Sınır aşılınca en eski sabitlenmemiş kayıtlar silinir;
+# sabitlenmiş kayıtlar bu sayıya dahil değildir.
+DEFAULT_MAX_ENTRIES = 25
+MAX_ENTRIES_RANGE = (5, DEFAULT_MAX_ENTRIES)
 RETENTION_DAYS_RANGE = (0, 3650)  # 0 = süresiz
 MAX_ITEM_KB_RANGE = (1, 10 * 1024)
 THEMES = ("system", "light", "dark")
@@ -39,7 +42,7 @@ DEFAULT_EXCLUDED_APPS = {
 @dataclass
 class Settings:
     hotkey: str = ""
-    max_entries: int = 500
+    max_entries: int = DEFAULT_MAX_ENTRIES
     retention_days: int = 30
     launch_at_login: bool = False
     theme: str = "system"

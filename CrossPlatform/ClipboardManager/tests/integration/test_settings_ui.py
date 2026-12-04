@@ -46,7 +46,7 @@ def make_dialog(qtbot, on_apply, settings=None, os_name=WINDOWS):
 def test_collect_reflects_widgets(qtbot):
     applied = []
     d = make_dialog(qtbot, lambda s: applied.append(s))
-    d.max_spin.setValue(250)
+    d.max_spin.setValue(20)
     d.retention_combo.setCurrentIndex(d.retention_combo.findData(0))
     d.theme_combo.setCurrentIndex(d.theme_combo.findData("dark"))
     d.login_check.setChecked(True)
@@ -55,7 +55,7 @@ def test_collect_reflects_widgets(qtbot):
     d._add_app()  # boş giriş yok sayılır
     assert d._apply()
     s = applied[-1]
-    assert (s.max_entries, s.retention_days, s.theme, s.launch_at_login) == (250, 0, "dark", True)
+    assert (s.max_entries, s.retention_days, s.theme, s.launch_at_login) == (20, 0, "dark", True)
     assert s.excluded_apps[-1] == "Slack.exe"
 
 
@@ -86,3 +86,28 @@ def test_custom_retention_value_is_preserved(qtbot):
     s.retention_days = 45
     d = make_dialog(qtbot, lambda _: None, s)
     assert d.collect().retention_days == 45
+
+
+def test_max_entries_spin_is_capped_at_25(qtbot):
+    d = make_dialog(qtbot, lambda _: None)
+    assert d.max_spin.value() == 25
+    d.max_spin.setValue(100)
+    assert d.max_spin.value() == 25
+
+
+def test_clear_buttons_emit_after_confirmation(qtbot, monkeypatch):
+    import clipboard_manager.ui.settings_dialog as sd
+
+    asked = []
+    monkeypatch.setattr(sd, "confirm_clear_history", lambda parent, include_pinned, count=None: asked.append(include_pinned) or True)
+    d = make_dialog(qtbot, lambda _: None)
+    with qtbot.waitSignal(d.clearRequested) as blocker:
+        d._clear_history(include_pinned=False)
+    assert blocker.args == [False]
+    with qtbot.waitSignal(d.clearRequested) as blocker:
+        d._clear_history(include_pinned=True)
+    assert blocker.args == [True] and asked == [False, True]
+
+    monkeypatch.setattr(sd, "confirm_clear_history", lambda *a, **k: False)
+    with qtbot.assertNotEmitted(d.clearRequested):
+        d._clear_history(include_pinned=False)

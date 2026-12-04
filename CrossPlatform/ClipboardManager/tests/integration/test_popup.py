@@ -148,3 +148,57 @@ def test_present_resets_state(qtbot, popup):
     popup.present(make_entries(), QPoint(0, 0))
     assert popup.search.text() == "" and not popup.filter_button.isChecked()
     assert popup.model.rowCount() == 4
+
+
+def test_clear_unpinned_requires_second_press(qtbot, popup):
+    popup.clear_button.click()
+    assert popup.clear_button.text() == "Onayla (2)"
+    assert "2 kayıt" in popup.status.text()
+    with qtbot.waitSignal(popup.clearUnpinnedRequested):
+        popup.clear_button.click()
+    assert popup.clear_button.text() == "Temizle"
+    assert popup.status.isHidden()
+
+
+def test_clear_unpinned_shortcut_and_cancel(qtbot, popup):
+    shift_ctrl = CTRL | Qt.KeyboardModifier.ShiftModifier
+    with qtbot.assertNotEmitted(popup.clearUnpinnedRequested):
+        key(qtbot, popup, Qt.Key.Key_Delete, shift_ctrl)  # ilk basış: onay ister
+        key(qtbot, popup, Qt.Key.Key_Down)  # başka tuş: onay iptal
+    assert popup.clear_button.text() == "Temizle"
+    with qtbot.assertNotEmitted(popup.deleteRequested):
+        with qtbot.waitSignal(popup.clearUnpinnedRequested):
+            key(qtbot, popup, Qt.Key.Key_Delete, shift_ctrl)
+            key(qtbot, popup, Qt.Key.Key_Delete, shift_ctrl)
+
+
+def test_clear_unpinned_confirmation_expires(qtbot, popup, monkeypatch):
+    import clipboard_manager.ui.popup as popup_module
+
+    popup.request_clear_unpinned()
+    popup._disarm_timer.start(10)
+    qtbot.waitUntil(lambda: popup.clear_button.text() == "Temizle", timeout=1000)
+    with qtbot.assertNotEmitted(popup.clearUnpinnedRequested):
+        popup.request_clear_unpinned()  # süre doldu: yeniden onay ister
+    assert popup_module.CLEAR_CONFIRM_MS >= 1000
+
+
+def test_clear_unpinned_with_only_pinned_entries(qtbot):
+    w = HistoryPopup(WINDOWS)
+    qtbot.addWidget(w)
+    w.present([e for e in make_entries() if e.pinned], QPoint(0, 0))
+    with qtbot.assertNotEmitted(w.clearUnpinnedRequested):
+        w.request_clear_unpinned()
+        w.request_clear_unpinned()
+    assert "sabitlenmemiş kayıt yok" in w.status.text()
+
+
+def test_macos_clear_shortcut(qtbot):
+    w = HistoryPopup(MACOS)
+    qtbot.addWidget(w)
+    w.present(make_entries(), QPoint(0, 0))
+    mods = CTRL | Qt.KeyboardModifier.ShiftModifier
+    with qtbot.assertNotEmitted(w.deleteRequested):
+        with qtbot.waitSignal(w.clearUnpinnedRequested):
+            qtbot.keyClick(w.search, Qt.Key.Key_Backspace, mods)
+            qtbot.keyClick(w.search, Qt.Key.Key_Backspace, mods)

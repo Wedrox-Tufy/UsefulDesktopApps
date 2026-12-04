@@ -222,3 +222,69 @@ def test_autostart_rewritten_when_missing(tmp_path, key_store, qtbot):
         assert services.autostart.enabled
     finally:
         app.shutdown()
+
+
+def test_popup_clear_keeps_pinned(qtbot, make_app):
+    app = make_app()
+    for t in ("a", "b", "c"):
+        copy(app, t)
+    app.toggle_pin(app.history.entries[1].id)  # "b"
+    app.toggle_popup()
+    app.popup.request_clear_unpinned()
+    app.popup.request_clear_unpinned()
+    assert [e.content.text for e in app.history.entries] == ["b"]
+    assert app.popup.model.rowCount() == 1
+    assert app.repository.count() == 1
+    assert not app.tray.clear_unpinned_action.isEnabled()
+    assert app.tray.clear_all_action.isEnabled()
+
+
+def test_tray_clear_actions(make_app, monkeypatch):
+    import clipboard_manager.app as app_module
+
+    app = make_app()
+    copy(app, "a")
+    copy(app, "b")
+    app.toggle_pin(app.history.entries[0].id)
+    asked = []
+
+    def confirm(parent, include_pinned, count=None):
+        asked.append((include_pinned, count))
+        return True
+
+    monkeypatch.setattr(app_module, "confirm_clear_history", confirm)
+    app.tray.clearHistory.emit(False)
+    assert asked == [(False, 1)]
+    assert [e.content.text for e in app.history.entries] == ["b"]
+    app.tray.clearHistory.emit(False)  # silinecek kayıt yok: soru sorulmaz
+    assert len(asked) == 1
+    app.tray.clearHistory.emit(True)
+    assert asked[-1] == (True, 1) and len(app.history) == 0
+
+
+def test_capacity_limit_25_on_start_and_live(tmp_path, key_store, qtbot):
+    from clipboard_manager.core.settings import Settings, SettingsStore
+
+    # Eski sürümden kalan 500'lük ayar ve 30 kayıtlık geçmiş.
+    services = fake_services()
+    app = AppController(services, AppPaths(tmp_path), key_store, MemoryKeyStore(), show_tray=False)
+    app.start()
+    app.history.configure(max_entries=1000, retention_days=0)
+    for i in range(30):
+        copy(app, f"kayıt {i}")
+    app.shutdown()
+    s = Settings.defaults("windows")
+    s.max_entries = 500
+    SettingsStore(tmp_path / "settings.json", "windows").save(s)
+
+    app = AppController(fake_services(), AppPaths(tmp_path), key_store, MemoryKeyStore(), show_tray=False)
+    app.start()
+    try:
+        assert app.settings.max_entries == 25
+        assert len(app.history) == 25
+        assert app.history.entries[-1].content.text == "kayıt 5"  # en eski 5 kayıt silindi
+        copy(app, "yeni")
+        assert len(app.history) == 25 and app.repository.count() == 25
+        assert app.history.entries[-1].content.text == "kayıt 6"
+    finally:
+        app.shutdown()

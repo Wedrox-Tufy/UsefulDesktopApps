@@ -35,22 +35,25 @@ THEME_CHOICES = [("system", "Sistem"), ("light", "Açık"), ("dark", "Koyu")]
 ApplyCallback = Callable[[Settings], Optional[str]]
 
 
-def confirm_clear_history(parent: Optional[QWidget]) -> Optional[bool]:
-    """Onay ister. ``None``: vazgeçildi, aksi halde sabitlenenlerin de silinip silinmeyeceği."""
+def confirm_clear_history(parent: Optional[QWidget], include_pinned: bool, count: Optional[int] = None) -> bool:
+    """Toplu silme için onay ister; kullanıcı onaylarsa True döner."""
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Warning)
-    box.setWindowTitle("Geçmişi temizle")
-    box.setText("Pano geçmişi kalıcı olarak silinsin mi?")
-    box.setInformativeText("Bu işlem geri alınamaz.")
-    include_pinned = QCheckBox("Sabitlenmiş kayıtları da sil")
-    box.setCheckBox(include_pinned)
+    if include_pinned:
+        box.setWindowTitle("Tüm geçmişi temizle")
+        box.setText("Sabitlenmiş kayıtlar dahil tüm pano geçmişi silinsin mi?")
+    else:
+        box.setWindowTitle("Sabitlenenler hariç temizle")
+        what = f"Sabitlenmemiş {count} kayıt" if count is not None else "Sabitlenmemiş tüm kayıtlar"
+        box.setText(f"{what} silinsin mi?")
+    box.setInformativeText(
+        "Bu işlem geri alınamaz." if include_pinned else "Sabitlenmiş kayıtlar korunur. Bu işlem geri alınamaz."
+    )
     box.setStandardButtons(QMessageBox.StandardButton.Cancel)
     delete = box.addButton("Sil", QMessageBox.ButtonRole.DestructiveRole)
     box.setDefaultButton(QMessageBox.StandardButton.Cancel)
     box.exec()
-    if box.clickedButton() is not delete:
-        return None
-    return include_pinned.isChecked()
+    return box.clickedButton() is delete
 
 
 class SettingsDialog(QDialog):
@@ -159,7 +162,7 @@ class SettingsDialog(QDialog):
 
         self.max_spin = QSpinBox(page)
         self.max_spin.setRange(*MAX_ENTRIES_RANGE)
-        self.max_spin.setSingleStep(50)
+        self.max_spin.setSingleStep(1)
         self.max_spin.setValue(s.max_entries)
         self.max_spin.setSuffix(" kayıt")
         form.addRow("En fazla:", self.max_spin)
@@ -172,7 +175,11 @@ class SettingsDialog(QDialog):
         self.retention_combo.setCurrentIndex(self.retention_combo.findData(s.retention_days))
         form.addRow("Saklama süresi:", self.retention_combo)
 
-        note = QLabel("Sabitlenmiş kayıtlar bu sınırlardan etkilenmez.", page)
+        note = QLabel(
+            f"Sınır en fazla {MAX_ENTRIES_RANGE[1]} kayıttır; aşılınca en eski sabitlenmemiş kayıtlar silinir. "
+            "Sabitlenmiş kayıtlar bu sınırlara dahil değildir ve silinmez.",
+            page,
+        )
         note.setWordWrap(True)
         note.setEnabled(False)
         form.addRow("", note)
@@ -181,10 +188,17 @@ class SettingsDialog(QDialog):
         self.pause_check.setChecked(s.tracking_paused)
         form.addRow("", self.pause_check)
 
-        clear = QPushButton("Geçmişi temizle…", page)
-        clear.setAutoDefault(False)
-        clear.clicked.connect(self._clear_history)
-        form.addRow("", clear)
+        clear_row = QHBoxLayout()
+        clear_unpinned = QPushButton("Sabitlenenler hariç temizle…", page)
+        clear_unpinned.setAutoDefault(False)
+        clear_unpinned.clicked.connect(lambda: self._clear_history(include_pinned=False))
+        clear_all = QPushButton("Tümünü temizle…", page)
+        clear_all.setAutoDefault(False)
+        clear_all.clicked.connect(lambda: self._clear_history(include_pinned=True))
+        clear_row.addWidget(clear_unpinned)
+        clear_row.addWidget(clear_all)
+        clear_row.addStretch(1)
+        form.addRow("Geçmişi temizle:", clear_row)
         return page
 
     def _privacy_tab(self, s: Settings, known_sources: Iterable[SourceApp]) -> QWidget:
@@ -268,9 +282,8 @@ class SettingsDialog(QDialog):
         for item in self.apps_list.selectedItems():
             self.apps_list.takeItem(self.apps_list.row(item))
 
-    def _clear_history(self) -> None:
-        include_pinned = confirm_clear_history(self)
-        if include_pinned is not None:
+    def _clear_history(self, include_pinned: bool) -> None:
+        if confirm_clear_history(self, include_pinned):
             self.clearRequested.emit(include_pinned)
 
     def collect(self) -> Settings:

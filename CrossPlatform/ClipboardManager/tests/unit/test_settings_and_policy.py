@@ -14,6 +14,7 @@ class TestSettings:
         win = Settings.defaults(WINDOWS)
         mac = Settings.defaults(MACOS)
         assert win.hotkey == "ctrl+shift+v"
+        assert win.max_entries == mac.max_entries == 25
         assert mac.hotkey == "ctrl+super+v"
         assert "KeePass.exe" in win.excluded_apps
         assert "com.1password.1password" in mac.excluded_apps
@@ -21,7 +22,7 @@ class TestSettings:
     def test_from_dict_validates_and_clamps(self):
         s = Settings.from_dict(
             {
-                "max_entries": 5,
+                "max_entries": 2,
                 "retention_days": 99999,
                 "theme": "neon",
                 "hotkey": "not a hotkey",
@@ -32,7 +33,7 @@ class TestSettings:
             },
             WINDOWS,
         )
-        assert s.max_entries == 10
+        assert s.max_entries == 5
         assert s.retention_days == 3650
         assert s.theme == "system"
         assert s.hotkey == "ctrl+shift+v"
@@ -41,7 +42,12 @@ class TestSettings:
         assert s.excluded_apps == ["A.exe", "B.exe"]
 
     def test_bool_is_not_accepted_as_int(self):
-        assert Settings.from_dict({"max_entries": True}, WINDOWS).max_entries == 500
+        assert Settings.from_dict({"max_entries": True}, WINDOWS).max_entries == 25
+
+    def test_old_large_limit_is_capped_at_25(self):
+        # Önceki sürümlerden kalan (ör. 500) değerler en fazla 25'e indirilir.
+        assert Settings.from_dict({"max_entries": 500}, WINDOWS).max_entries == 25
+        assert Settings.from_dict({"max_entries": 12}, MACOS).max_entries == 12
 
     def test_non_dict_gives_defaults(self):
         assert Settings.from_dict([1, 2], MACOS) == Settings.defaults(MACOS)
@@ -51,7 +57,7 @@ class TestSettingsStore:
     def test_roundtrip(self, tmp_path):
         store = SettingsStore(tmp_path / "sub" / "settings.json", WINDOWS)
         s = Settings.defaults(WINDOWS)
-        s.max_entries = 1234
+        s.max_entries = 20
         s.theme = "dark"
         store.save(s)
         assert store.load() == s

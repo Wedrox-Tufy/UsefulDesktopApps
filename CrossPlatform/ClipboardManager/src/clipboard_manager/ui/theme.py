@@ -85,7 +85,7 @@ def popup_stylesheet(p: Palette) -> str:
         selection-background-color: {p.accent};
     }}
     #search:focus {{ border: 1px solid {p.accent}; }}
-    #filter {{
+    #filter, #clear {{
         color: {p.muted};
         background: transparent;
         border: none;
@@ -93,6 +93,8 @@ def popup_stylesheet(p: Palette) -> str:
         font-size: 12px;
     }}
     #filter:checked {{ color: {p.accent}; font-weight: 600; }}
+    #filter:hover, #clear:hover {{ color: {p.text}; }}
+    #clear[armed="true"] {{ color: {p.danger}; font-weight: 600; }}
     #list {{
         background: transparent;
         border: none;

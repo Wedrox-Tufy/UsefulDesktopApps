@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QRect, Qt, Signal
+from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -30,13 +30,18 @@ from .theme import LIGHT_PALETTE, Palette, popup_stylesheet
 WIDTH = 460
 HEIGHT = 500
 MARGIN = 8  # gölgesiz yuvarlak köşeler için şeffaf kenar
+CLEAR_CONFIRM_MS = 4000  # "Temizle" ikinci basışla onaylanmalı
+_MODIFIER_KEYS = {Qt.Key.Key_Shift, Qt.Key.Key_Control, Qt.Key.Key_Meta, Qt.Key.Key_Alt, Qt.Key.Key_AltGr}
 
 
 class HistoryPopup(QWidget):
+    CLEAR_LABEL = "Temizle"
+
     pasteRequested = Signal(int)
     pinToggled = Signal(int)
     deleteRequested = Signal(int)
     settingsRequested = Signal()
+    clearUnpinnedRequested = Signal()  # sabitlenenler hariç tüm geçmişi sil (onaylandı)
     dismissed = Signal(bool)  # True: önceki uygulamanın odağı geri yüklensin
 
     def __init__(self, os_name: str, parent: Optional[QWidget] = None):
@@ -46,6 +51,10 @@ class HistoryPopup(QWidget):
         self._palette = LIGHT_PALETTE
         self._entries: list[ClipEntry] = []
         self._closing_silently = False
+        self._clear_armed = False
+        self._disarm_timer = QTimer(self)
+        self._disarm_timer.setSingleShot(True)
+        self._disarm_timer.timeout.connect(self._disarm_clear)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowTitle("Clipboard Manager")
         self.resize(WIDTH, HEIGHT)
@@ -80,6 +89,15 @@ class HistoryPopup(QWidget):
         self.filter_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.filter_button.toggled.connect(self._apply_filter)
         header.addWidget(self.filter_button)
+
+        self.clear_button = QPushButton(self.CLEAR_LABEL, card)
+        self.clear_button.setObjectName("clear")
+        self.clear_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.clear_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        shortcut = "⌘⇧⌫" if self.os_name == MACOS else "Ctrl+Shift+Del"
+        self.clear_button.setToolTip(f"Sabitlenenler hariç tüm geçmişi sil ({shortcut})")
+        self.clear_button.clicked.connect(self.request_clear_unpinned)
+        header.addWidget(self.clear_button)
         layout.addLayout(header)
 
         self.model = HistoryListModel(self)
@@ -181,6 +199,7 @@ class HistoryPopup(QWidget):
         self.filter_button.blockSignals(True)
         self.filter_button.setChecked(False)
         self.filter_button.blockSignals(False)
+        self._disarm_clear()
         self.show_status("")
         self._entries = list(entries)
         self._apply_filter()
@@ -237,6 +256,12 @@ class HistoryPopup(QWidget):
         row = self.list.currentIndex().row()
         page = max(1, self.list.viewport().height() // EntryDelegate.ROW_HEIGHT - 1)
 
+        if self._is_clear_shortcut(event):
+            self.request_clear_unpinned()
+            return True
+        if self._clear_armed and key not in _MODIFIER_KEYS:
+            self._disarm_clear()  # başka bir tuşa basıldı: bekleyen temizleme onayı iptal
+
         if key == Qt.Key.Key_Escape:
             self.dismiss(restore_focus=True)
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
@@ -263,6 +288,13 @@ class HistoryPopup(QWidget):
         else:
             return False
         return True
+
+    def _is_clear_shortcut(self, event: QKeyEvent) -> bool:
+        mods = event.modifiers()
+        if not (mods & Qt.KeyboardModifier.ControlModifier and mods & Qt.KeyboardModifier.ShiftModifier):
+            return False
+        keys = (Qt.Key.Key_Backspace, Qt.Key.Key_Delete) if self.os_name == MACOS else (Qt.Key.Key_Delete,)
+        return event.key() in keys
 
     def _is_delete_shortcut(self, event: QKeyEvent) -> bool:
         key = event.key()
@@ -298,6 +330,38 @@ class HistoryPopup(QWidget):
         if neighbour is not None:
             self._select_row(self.model.row_of(neighbour.id))
 
+    def request_clear_unpinned(self) -> None:
+        """İlk çağrı onay ister, onay süresi içindeki ikinci çağrı temizler."""
+        count = sum(1 for e in self._entries if not e.pinned)
+        if count == 0:
+            self._disarm_clear()
+            self.show_status("Silinecek sabitlenmemiş kayıt yok.")
+            return
+        if not self._clear_armed:
+            self._clear_armed = True
+            self._set_clear_button(f"Onayla ({count})", armed=True)
+            self.show_status(
+                f"Sabitlenmemiş {count} kayıt silinecek; sabitlenenler korunur. Onaylamak için tekrar basın."
+            )
+            self._disarm_timer.start(CLEAR_CONFIRM_MS)
+            return
+        self._disarm_clear()
+        self.clearUnpinnedRequested.emit()
+
+    def _disarm_clear(self) -> None:
+        if not self._clear_armed:
+            return
+        self._clear_armed = False
+        self._disarm_timer.stop()
+        self._set_clear_button(self.CLEAR_LABEL, armed=False)
+        self.show_status("")
+
+    def _set_clear_button(self, text: str, armed: bool) -> None:
+        self.clear_button.setText(text)
+        self.clear_button.setProperty("armed", armed)
+        self.clear_button.style().unpolish(self.clear_button)
+        self.clear_button.style().polish(self.clear_button)
+
     def _context_menu(self, pos: QPoint) -> None:
         index = self.list.indexAt(pos)
         if not index.isValid():
@@ -308,4 +372,5 @@ class HistoryPopup(QWidget):
         menu.addAction("Sabitlemeyi kaldır" if entry.pinned else "Sabitle", lambda: self.pinToggled.emit(entry.id))
         menu.addSeparator()
         menu.addAction("Sil", lambda: self.deleteRequested.emit(entry.id))
+        menu.addAction("Sabitlenenler hariç temizle…", self.request_clear_unpinned)
         menu.exec(self.list.viewport().mapToGlobal(pos))
