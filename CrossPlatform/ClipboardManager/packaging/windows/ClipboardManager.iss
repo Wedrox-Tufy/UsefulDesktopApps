@@ -57,6 +57,14 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{#AppName} uygulamasını başlat"; Flags: nowait postinstall skipifsilent
+; Otomatik güncelleme: sessiz kurulum /RELAUNCH ile çağrılınca uygulamayı yeniden aç.
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent and IsRelaunch
+
+[Code]
+function IsRelaunch: Boolean;
+begin
+  Result := Pos('/RELAUNCH', UpperCase(GetCmdTail)) > 0;
+end;
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM {#AppExe} /F"; Flags: runhidden; RunOnceId: "StopClipboardManager"

@@ -9,7 +9,12 @@ Kullanım (bu klasörde, ``pip install -r requirements-dev.txt`` sonrası):
 
 * Windows: ``ClipboardManager/`` (taşınabilir klasör), ``ClipboardManager-<sürüm>-windows-portable.zip``
   ve Inno Setup kuruluysa ``ClipboardManager-<sürüm>-windows-setup.exe``
-* macOS: ``ClipboardManager.app`` ve ``ClipboardManager-<sürüm>-macos.dmg``
+* macOS: ``ClipboardManager.app``, ``ClipboardManager-<sürüm>-macos.dmg`` (insanlar için) ve
+  ``ClipboardManager-<sürüm>-macos-app.zip`` (otomatik güncelleyici için)
+
+macOS'ta ``MACOS_SIGNING_IDENTITY`` (ve isteğe bağlı ``MACOS_SIGNING_KEYCHAIN``) ortam değişkeni varsa
+paket bu sabit sertifikayla imzalanır; böylece güncellemeler arasında izinler (Erişilebilirlik, anahtar
+zinciri) korunur. Yoksa ad-hoc imza atılır.
 """
 
 from __future__ import annotations
@@ -29,6 +34,31 @@ from clipboard_manager import APP_DISPLAY_NAME, APP_NAME, __version__  # noqa: E
 BUILD = ROOT / "build"
 DIST = ROOT / "dist"
 ICONS = BUILD / "icons"
+
+
+def signing_command(app: Path, env=os.environ) -> list[str]:
+    identity = env.get("MACOS_SIGNING_IDENTITY")
+    if not identity:
+        return ["codesign", "--force", "--deep", "--sign", "-", str(app)]
+    keychain = env.get("MACOS_SIGNING_KEYCHAIN")
+    return ["codesign", "--force", "--deep", "--sign", identity, *(["--keychain", keychain] if keychain else []),
+            str(app)]
+
+
+def write_version(folder: Path) -> Path:
+    """Paketin içine sürüm dosyası yazar (uçtan uca güncelleme testi kurulu sürümü buradan okur)."""
+    path = Path(folder) / "version.txt"
+    path.write_text(__version__, "utf-8")
+    return path
+
+
+def app_zip_path() -> Path:
+    return DIST / f"{APP_NAME}-{__version__}-macos-app.zip"
+
+
+def app_zip_command(app: Path, out: Path) -> list[str]:
+    # ditto, imzayı/sembolik bağlantıları/genişletilmiş öznitelikleri korur.
+    return ["ditto", "-c", "-k", "--keepParent", str(app), str(out)]
 
 
 def run(cmd: list[str], **kwargs) -> None:
@@ -63,6 +93,7 @@ def pyinstaller() -> None:
 def package_windows() -> list[Path]:
     outputs = []
     folder = DIST / APP_NAME
+    write_version(folder)
     archive = shutil.make_archive(str(DIST / f"{APP_NAME}-{__version__}-windows-portable"), "zip", DIST, APP_NAME)
     outputs.append(Path(archive))
 
@@ -82,8 +113,12 @@ def package_windows() -> list[Path]:
 
 def package_macos() -> list[Path]:
     app = DIST / f"{APP_NAME}.app"
-    # İmzasız dağıtımda bile tutarlı bir ad-hoc imza gerekir (Apple Silicon zorunlu tutar).
-    run(["codesign", "--force", "--deep", "--sign", "-", app])
+    write_version(app / "Contents" / "Resources")  # imzadan önce: imza paketin içeriğini kapsar
+    # Apple Silicon her pakette bir imza ister; sertifika yoksa ad-hoc imza atılır.
+    run(signing_command(app))
+    archive = app_zip_path()
+    archive.unlink(missing_ok=True)
+    run(app_zip_command(app, archive))
     staging = BUILD / "dmg"
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
@@ -92,7 +127,7 @@ def package_macos() -> list[Path]:
     dmg = DIST / f"{APP_NAME}-{__version__}-macos.dmg"
     dmg.unlink(missing_ok=True)
     run(["hdiutil", "create", "-volname", APP_DISPLAY_NAME, "-srcfolder", staging, "-ov", "-format", "UDZO", dmg])
-    return [dmg]
+    return [dmg, archive]
 
 
 def main() -> int:
