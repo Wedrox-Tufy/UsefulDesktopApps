@@ -264,3 +264,38 @@ def test_publish_release_payloads():
                     "body": body["body"], "draft": True, "make_latest": "false"}
     assert p.upload_url("Wedrox-Tufy/UsefulDesktopApps", 42, "a b+c.exe") == \
         "https://uploads.github.com/repos/Wedrox-Tufy/UsefulDesktopApps/releases/42/assets?name=a%20b%2Bc.exe"
+
+
+def test_e2e_posix_pids_matches_decomposed_paths(monkeypatch):
+    # macOS "open" ile açılan uygulamanın yolu ps çıktısında ayrışık (NFD) Unicode olarak görünür.
+    import unicodedata
+
+    import e2e_update as e
+
+    nfc = "/private/var/x/Uygulamalar (Gökçe Ş)/App.app"
+    ps_out = f"  4242 {unicodedata.normalize('NFD', nfc)}/Contents/MacOS/App\n  4243 /bin/sh\n"
+    monkeypatch.setattr(e.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=ps_out, stderr=""))
+    assert e.posix_pids(nfc) == [4242]
+    assert e.posix_pids(unicodedata.normalize("NFD", nfc)) == [4242]
+
+
+def test_e2e_only_bundle_left_waits_for_helper_cleanup(tmp_path, monkeypatch):
+    # Yardımcı betik yeni paketi yerine koyduktan sonra geçici klasörü siler; sürüm dosyası daha önce görünür.
+    import threading
+
+    import e2e_update as e
+
+    (tmp_path / "App.app").mkdir()
+    leftover = tmp_path / ".App.update-1234"
+    leftover.mkdir()
+    timer = threading.Timer(1.5, leftover.rmdir)
+    timer.start()
+    try:
+        e.wait_only_bundle_left(tmp_path, "App.app", timeout=10)
+    finally:
+        timer.cancel()
+    assert not leftover.exists()
+    leftover.mkdir()
+    with pytest.raises(SystemExit):
+        e.wait_only_bundle_left(tmp_path, "App.app", timeout=1)

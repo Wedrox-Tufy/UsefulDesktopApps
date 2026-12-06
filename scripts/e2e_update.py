@@ -26,6 +26,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.parse
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -167,6 +168,12 @@ def wait_until(what: str, predicate, timeout: float) -> None:
     raise SystemExit(f"Zaman aşımı ({timeout:.0f} sn): {what}")
 
 
+def wait_only_bundle_left(folder: Path, bundle_name: str, timeout: float) -> None:
+    """Değiştirme betiği sürüm dosyası görününce bitmiş olmaz: yedeği ve geçici klasörü ardından siler."""
+    wait_until("yalnızca yeni paket kaldı",
+               lambda: sorted(p.name for p in folder.iterdir()) == [bundle_name], timeout)
+
+
 def read_text(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8").strip()
@@ -190,12 +197,14 @@ def running_windows(exe: Path) -> bool:
 
 def posix_pids(marker: str) -> list[int]:
     """Komut satırında ``marker`` geçen süreçler (düz metin araması; pgrep -f desen olarak yorumlar ve yoldaki
-    parantezler eşleşmez)."""
+    parantezler eşleşmez). macOS, "open" ile açılan yolu ayrışık (NFD) Unicode gösterir; iki taraf da NFC'ye
+    çevrilerek karşılaştırılır."""
     out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    marker = unicodedata.normalize("NFC", marker)
     pids = []
     for line in out.splitlines():
         pid, _, command = line.strip().partition(" ")
-        if marker in command and pid.isdigit() and int(pid) != os.getpid():
+        if marker in unicodedata.normalize("NFC", command) and pid.isdigit() and int(pid) != os.getpid():
             pids.append(int(pid))
     return pids
 
@@ -320,7 +329,7 @@ def scenario_macos(args, feed: Feed, new_version: str, work: Path) -> None:
     assert read_text(version_file) not in ("", new_version)
     launch([str(bundle / "Contents" / "MacOS" / args.app)], app_env(args, feed, work / "veri"))
     wait_until(f"kurulu sürüm {new_version}", lambda: read_text(version_file) == new_version, args.timeout)
-    assert sorted(p.name for p in apps.iterdir()) == [bundle.name], list(apps.iterdir())
+    wait_only_bundle_left(apps, bundle.name, 60)
     # "open" uygulamayı gerçek yolundan başlatır (/var → /private/var); süreç arama gerçek yolla yapılır.
     real = str(bundle.resolve())
     if args.resident:
