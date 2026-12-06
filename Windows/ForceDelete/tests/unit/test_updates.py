@@ -195,3 +195,17 @@ def test_manual_check_feedback_and_release_link(make_window, monkeypatch):
     pump(window, lambda: "v0.2.0" in window.update_text.get())
     window.open_update()
     assert opened == [MANIFEST.notes_url]
+
+
+@needs_display
+def test_up_to_date_after_ready_cancels_install(make_window, tmp_path):
+    # Hazır sürüm geri çekildiyse (elle denetim artık güncel diyor) kapanışta kurulmaz ve yazı kalkar.
+    window, controller, up, installs = make_window()
+    up.emit("ready", manifest=MANIFEST, file=tmp_path / "setup.exe")
+    pump(window, lambda: controller.ready is not None)
+    window.check_updates()
+    up.emit("up_to_date", manifest=Manifest("force-delete", "0.1.0", "https://example.invalid/0.1.0", {}))
+    pump(window, lambda: "güncel" in window.status_text.get())
+    assert controller.ready is None and window.update_text.get() == ""
+    window.close()
+    assert installs == []

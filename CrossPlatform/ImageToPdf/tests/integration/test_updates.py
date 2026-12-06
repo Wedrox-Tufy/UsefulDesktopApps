@@ -139,3 +139,14 @@ def test_create_returns_none_when_not_frozen(qtbot, tmp_path):
     window = MainWindow(settings)
     qtbot.addWidget(window)
     assert uc.UpdateController.create(window, settings) is None
+
+
+def test_up_to_date_after_ready_cancels_install(make, tmp_path):
+    # Hazır sürüm geri çekildiyse (elle denetim artık güncel diyor) kapanışta kurulmaz, düğmeler gizlenir.
+    window, controller, up, installs = make()
+    up.emit("ready", manifest=MANIFEST, file=tmp_path / "setup.exe")
+    controller.act_check_updates.trigger()
+    up.emit("up_to_date", manifest=Manifest("image-to-pdf", "0.1.0", "https://example.invalid/0.1.0", {}))
+    assert not controller.act_update_now.isVisible() and controller.status_label.isHidden()
+    controller.finish()
+    assert installs == []

@@ -23,6 +23,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -242,6 +243,7 @@ class UpdateState:
     last_check: float = 0.0
     last_error: str = ""
     pending_notice: str = ""
+    ready_version: str = ""  # indirilip doğrulanmış ama henüz kurulmamış sürüm
 
     @classmethod
     def load(cls, path: Path) -> UpdateState:
@@ -385,6 +387,21 @@ def download(asset: Asset, dest_dir: Path, *, user_agent: str, cancel: threading
     return target
 
 
+def verified_file(asset: Asset, dest_dir: Path) -> Path | None:
+    """Daha önce indirilmiş paket boyut ve SHA-256 ile tutuyorsa yolu; yoksa ``None``."""
+    target = Path(dest_dir) / asset.name
+    try:
+        if target.stat().st_size != asset.size:
+            return None
+        digest = hashlib.sha256()
+        with open(target, "rb") as f:
+            for chunk in iter(lambda: f.read(_CHUNK), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return target if digest.hexdigest() == asset.sha256 else None
+
+
 def cleanup(dest_dir: Path, keep: Path | None = None) -> None:
     """İndirme klasöründe ``keep`` dışındaki her dosyayı siler (yarım kalmış indirmeler dahil)."""
     try:
@@ -467,7 +484,9 @@ class Updater:
             if self._busy:
                 return None
             state = UpdateState.load(self.state_path)
-            if not manual and not state.due(self._clock()):
+            # Önceki açılışta indirilip kurulamamış bir sürüm varsa 24 saat beklenmez.
+            pending = bool(state.ready_version) and state.ready_version != self.current_version
+            if not manual and not pending and not state.due(self._clock()):
                 return None
             if self.ready is not None and not manual:
                 return None
@@ -499,26 +518,37 @@ class Updater:
             manifest = fetch_latest(self.slug, self.current_version, feed=feed, public_key=key)
         except Exception as exc:  # noqa: BLE001 - ağ/doğrulama hatası uygulamayı çökertmesin
             return self._fail(state, exc)
-        state.last_check = self._clock()
         state.last_error = ""
-        self._save(state)
 
-        if manifest is None or not needs_update(manifest, self.current_version):
-            event = UpdateEvent("up_to_date", manifest)
-            self._emit(event)
-            return event
-        asset = manifest.assets.get(self.asset_kind) if self.asset_kind else None
+        asset = None
+        if manifest is not None and needs_update(manifest, self.current_version):
+            asset = manifest.assets.get(self.asset_kind) if self.asset_kind else None
         if asset is None:
-            event = UpdateEvent("manual", manifest, message=manifest.notes_url)
+            # Kurulacak bir şey yok: bekleyen (geri çekilmiş olabilecek) indirme de bırakılır.
+            self.ready = None
+            state.ready_version = ""
+            state.last_check = self._clock()
+            self._save(state)
+            cleanup(self.download_dir)
+            if manifest is None or not needs_update(manifest, self.current_version):
+                event = UpdateEvent("up_to_date", manifest)
+            else:
+                event = UpdateEvent("manual", manifest, message=manifest.notes_url)
             self._emit(event)
             return event
 
+        # last_check indirme bitince yazılır: süreç indirme sırasında kapanırsa sonraki açılış yeniden dener.
         self._emit(UpdateEvent("downloading", manifest))
-        cleanup(self.download_dir)
-        try:
-            path = download(asset, self.download_dir, user_agent=user_agent(self.slug, self.current_version))
-        except Exception as exc:  # noqa: BLE001
-            return self._fail(state, exc, manifest)
+        path = verified_file(asset, self.download_dir)
+        cleanup(self.download_dir, keep=path)
+        if path is None:
+            try:
+                path = download(asset, self.download_dir, user_agent=user_agent(self.slug, self.current_version))
+            except Exception as exc:  # noqa: BLE001
+                return self._fail(state, exc, manifest)
+        state.last_check = self._clock()
+        state.ready_version = manifest.version
+        self._save(state)
         event = UpdateEvent("ready", manifest, path)
         self.ready = event
         self._emit(event)
@@ -528,6 +558,7 @@ class Updater:
         """Kurulum başlatılmadan hemen önce çağrılır; yeni sürüm açılınca bir kez bildirim gösterilir."""
         state = UpdateState.load(self.state_path)
         state.pending_notice = version
+        state.ready_version = ""
         self._save(state)
 
     def take_notice(self) -> str:
@@ -551,7 +582,14 @@ _SYNCHRONIZE = 0x00100000
 
 
 def _writable(folder: Path) -> bool:
-    return folder.is_dir() and os.access(folder, os.W_OK)
+    """Klasöre gerçekten dosya yazılabiliyor mu (Windows'ta ``os.access`` ACL'lere bakmaz)."""
+    if not Path(folder).is_dir():
+        return False
+    try:
+        with tempfile.TemporaryFile(dir=folder):
+            return True
+    except OSError:
+        return False
 
 
 def app_bundle_of(executable: Path) -> Path | None:

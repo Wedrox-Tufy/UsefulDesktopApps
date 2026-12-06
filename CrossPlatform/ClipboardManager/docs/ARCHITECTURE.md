@@ -127,8 +127,10 @@ Yalnızca standart kütüphaneyle yazılmış, depodaki dört uygulamada birebir
   (`ditto` + ayrık `/bin/sh` yardımcısı `.app`'i takas edip `open` ile açar). Taşınabilir kurulumda ya da
   yazma izni yoksa yalnızca "Güncelle (vX)" sunulur.
 - **Zamanlama:** `AppController` açılıştan 60 sn sonra ve saatte bir `check()` çağırır; güncelleyici son
-  denetimden 24 saat (hatadan sonra 6 saat) geçmediyse ağa çıkmaz. Hazır güncelleme geçmiş penceresi
-  kapalıyken uygulanır. `Settings.auto_update` kapalıysa yalnızca elle denetim çalışır.
+  denetimden 24 saat (hatadan sonra 6 saat) geçmediyse ağa çıkmaz. Son denetim zamanı ancak sonuç belli
+  olunca (güncel / indirme bitti / hata) yazılır; doğrulanmış ama kurulmamış indirme (`ready_version`)
+  sonraki açılışta beklemeden yeniden kullanılır, en güncel sürüm artık farklıysa silinir. Hazır güncelleme
+  geçmiş ve ayarlar penceresi (ve her türlü uyarı) kapalıyken uygulanır. `Settings.auto_update` kapalıysa yalnızca elle denetim çalışır.
 - **Test beslemesi:** `USEFULAPPS_UPDATE_FEED` + `USEFULAPPS_UPDATE_PUBKEY` (ikisi birlikte) yerel bir
   sunucuya yönlendirir; `USEFULAPPS_UPDATE_SMOKE=1` hemen denetler; `USEFULAPPS_DISABLE_UPDATE=1` kapatır.
   Paketlenmemiş (kaynaktan) çalışmada güncelleyici hiç oluşturulmaz.

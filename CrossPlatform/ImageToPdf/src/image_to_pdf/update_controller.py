@@ -110,13 +110,20 @@ class UpdateController(QObject):
         if event.kind in ("up_to_date", "error", "ready", "manual"):
             self._manual = False
         version = event.manifest.version if event.manifest else ""
-        if event.kind == "up_to_date" and manual:
-            self._status(f"{APP_DISPLAY_NAME} güncel (v{__version__}).")
+        if event.kind == "up_to_date":
+            # Bekleyen sürüm geri çekilmiş olabilir: kapanışta kurulmaz, düğmeler kalkar.
+            self._ready = None
+            self._release_url = ""
+            self.act_update_now.setVisible(False)
+            self.status_label.hide()
+            if manual:
+                self._status(f"{APP_DISPLAY_NAME} güncel (v{__version__}).")
         elif event.kind == "downloading" and manual:
             self._status(f"v{version} indiriliyor…", 0)
         elif event.kind == "error" and manual:
             self._status(event.message)
         elif event.kind == "manual":
+            self._ready = None
             self._release_url = event.manifest.notes_url
             self.act_update_now.setText(f"Güncelle (v{version})")
             self.act_update_now.setVisible(True)
@@ -146,7 +153,7 @@ class UpdateController(QObject):
             if event is None:
                 return
             if self.others_running():
-                return  # diğer pencere kapanınca (o da güncellemeyi bulur) kurulur
+                return  # indirme saklı: sonraki açılışta beklemeden yeniden hazırlanır ve kapanışta kurulur
             try:
                 self.updater.mark_installed(event.manifest.version)
                 self._installer(self.updater.asset_kind, event.file)

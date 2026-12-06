@@ -62,7 +62,8 @@ Sağ tık kaydı yalnızca senin kullanıcı hesabına (`HKCU\Software\Classes`)
 
 - Pencere açılınca (son denetimden 24 saat geçtiyse) GitHub'daki son sürüm arka planda denetlenip indirilir.
   Hazır olunca alt satırda *Kapatınca vX kurulacak* yazar; güncelleme pencereyi kapatınca kurulur (bir silme
-  sürüyorsa beklenir). Sağ tık menüsü kaydı olduğu gibi kalır: açıksa açık, kapattıysan kapalı.
+  sürüyorsa beklenir). Kapatma indirmeden önce olursa ya da kurulum yapılamazsa sonraki açılışta beklemeden
+  yeniden denenir (bitmiş indirme yeniden kullanılır). Sağ tık menüsü kaydı olduğu gibi kalır: açıksa açık, kapattıysan kapalı.
 - Alt satırdaki **Güncellemeleri denetle** ile elle denetlenir, **Otomatik** kutusuyla kapatılır
   (`%APPDATA%\ForceDelete\settings.json`).
 - Komut satırı modları (`--cli`, `--register`, `--unregister`) hiçbir zaman ağa bağlanmaz.

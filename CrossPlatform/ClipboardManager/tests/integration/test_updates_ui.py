@@ -191,3 +191,16 @@ def test_no_updater_when_not_frozen(qtbot, tmp_path):
     finally:
         app.shutdown()
     assert Path(tmp_path / "update-state.json").exists() is False
+
+
+def test_ready_waits_for_settings_dialog_close(qtbot, make_app, tmp_path):
+    # Ayarlar penceresi açıkken kurulup kapanmak kullanıcının kaydedilmemiş değişikliklerini kaybettirir.
+    app, up, installs, notes = make_app()
+    app.show_settings()
+    assert app.settings_dialog.isVisible()
+    up.emit("ready", manifest=MANIFEST, file=tmp_path / "setup.exe")
+    qtbot.wait(100)
+    assert installs == []
+    app.settings_dialog.reject()
+    qtbot.waitUntil(lambda: bool(installs), timeout=2000)
+    assert notes[-1] == "quit"

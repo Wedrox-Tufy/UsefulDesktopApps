@@ -274,7 +274,9 @@ class AppController(QObject):
         event = self._pending_update
         if event is None:
             return
-        if self.popup.isVisible():  # kullanıcı geçmiş penceresini kullanıyor: kapanınca kur
+        dialog_open = self.settings_dialog is not None and self.settings_dialog.isVisible()
+        if self.popup.isVisible() or dialog_open or QApplication.activeModalWidget() is not None:
+            # Kullanıcı geçmiş/ayarlar penceresini ya da bir uyarıyı kullanıyor: kapanınca kur.
             QTimer.singleShot(UPDATE_RETRY_MS, self._apply_update_when_idle)
             return
         self._pending_update = None

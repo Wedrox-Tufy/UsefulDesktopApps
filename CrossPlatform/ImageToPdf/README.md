@@ -65,7 +65,9 @@ Kurduktan sonra yeni sürümler kendiliğinden gelir (bkz. [Güncellemeler](#gü
 
 - Uygulama açılışta (son denetimden 24 saat geçtiyse) GitHub'daki son sürümü arka planda denetler ve indirir.
   Hazır olunca durum çubuğunda *Kapatınca vX kurulacak* yazar; güncelleme sen uygulamayı kapatınca kurulur,
-  çalışmanın ortasında hiçbir şey kesilmez. *Yardım › Şimdi güncelle* hemen kapatıp kurar.
+  çalışmanın ortasında hiçbir şey kesilmez. *Yardım › Şimdi güncelle* hemen kapatıp kurar. İndirme
+  bitmeden kapatırsan ya da başka bir pencere hâlâ açıksa güncelleme sonraki açılışta beklemeden hazırlanır
+  (bitmiş indirme yeniden kullanılır).
 - *Yardım › Güncellemeleri otomatik denetle* ile kapatılabilir; *Yardım › Güncellemeleri denetle…* her zaman
   çalışır. Başka bir ImageToPdf penceresi açıksa kurulum son pencere kapanınca yapılır.
 - **Gizlilik:** İnternete yalnızca bu sürüm denetimi için bağlanır (istekte uygulama adı ve sürümü dışında

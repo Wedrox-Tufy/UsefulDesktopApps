@@ -248,3 +248,72 @@ def test_check_runs_in_background_thread(feed, tmp_path):
     assert done.wait(10)
     assert seen[-1] == ("ready", False)
     assert Path(up.ready.file).exists()
+
+
+def test_interrupted_download_retries_at_next_launch(feed, tmp_path, monkeypatch):
+    # Pencere indirme bitmeden kapanırsa (süreç ölür) bir sonraki açılış 24 saat beklemeden yeniden dener.
+    feed.publish("0.2.0")
+    up, events, clock = make_updater(tmp_path, feed.env)
+
+    def killed(*a, **k):
+        assert u.UpdateState.load(tmp_path / "update-state.json").last_check == 0.0
+        raise KeyboardInterrupt  # süreç indirme sırasında sonlandı
+
+    monkeypatch.setattr(u, "download", killed)
+    with pytest.raises(KeyboardInterrupt):
+        up.run_check()
+    monkeypatch.undo()
+    up2, events2, clock2 = make_updater(tmp_path, feed.env)
+    clock2.now = clock.now + 60
+    up2.run_check()
+    assert kinds(events2) == ["checking", "downloading", "ready"]
+
+
+def test_finished_download_is_reused_and_due_at_next_launch(feed, tmp_path):
+    # Başka pencere açık olduğu için kurulamayan indirme sonraki açılışta beklemeden ve yeniden indirmeden hazır.
+    name = feed.publish("0.2.0")
+    up, _, clock = make_updater(tmp_path, feed.env)
+    up.run_check()
+    assert up.ready is not None
+    up2, events2, clock2 = make_updater(tmp_path, feed.env)
+    clock2.now = clock.now + 60  # 24 saat dolmadı
+    downloads_before = sum(1 for path, _ in feed.requests if path.endswith(name))
+    up2.run_check()
+    assert kinds(events2) == ["checking", "downloading", "ready"]
+    assert sum(1 for path, _ in feed.requests if path.endswith(name)) == downloads_before
+    assert up2.ready.file.read_bytes() == b"setup-binary"
+
+
+def test_corrupt_existing_download_is_replaced(feed, tmp_path):
+    name = feed.publish("0.2.0")
+    (tmp_path / "updates").mkdir()
+    (tmp_path / "updates" / name).write_bytes(b"bozuk")
+    up, events, _ = make_updater(tmp_path, feed.env)
+    up.run_check()
+    assert up.ready.file.read_bytes() == b"setup-binary"
+
+
+def test_up_to_date_clears_stale_ready(feed, tmp_path):
+    # Hazır sürüm geri çekilirse (en güncel yayın artık çalışan sürüm) bekleyen indirme kurulmaz.
+    feed.publish("0.2.0", published="2026-12-06T10:00:00Z")
+    up, events, clock = make_updater(tmp_path, feed.env)
+    up.run_check()
+    assert up.ready is not None
+    feed.releases.clear()
+    feed.publish("0.1.0", published="2026-12-06T11:00:00Z")
+    up.run_check(manual=True)
+    assert events[-1].kind == "up_to_date" and up.ready is None
+    assert list((tmp_path / "updates").iterdir()) == []
+    up2, events2, clock2 = make_updater(tmp_path, feed.env)
+    clock2.now = clock.now + 60
+    assert up2.run_check() is None  # bekleyen indirme kalmadı; 24 saat kuralı geçerli
+
+
+def test_mark_installed_clears_pending_download(feed, tmp_path):
+    feed.publish("0.2.0")
+    up, _, clock = make_updater(tmp_path, feed.env)
+    up.run_check()
+    up.mark_installed("0.2.0")
+    up2, _, clock2 = make_updater(tmp_path, feed.env, version="0.2.0")
+    clock2.now = clock.now + 60
+    assert up2.run_check() is None

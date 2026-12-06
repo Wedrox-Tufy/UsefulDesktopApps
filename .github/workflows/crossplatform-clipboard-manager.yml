@@ -135,6 +135,9 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Wedrox-Tufy/UsefulDesktopApps'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: release-clipboard-manager
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -158,12 +161,14 @@ jobs:
         with:
           pattern: ClipboardManager-*
           path: artifacts
+      - name: Release tools
+        if: steps.version.outputs.exists == 'false'
+        run: python -m pip install -r scripts/requirements.txt  # imza anahtarı bu adımda yok
       - name: Signed update manifest
         if: steps.version.outputs.exists == 'false'
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
-          python -m pip install -r scripts/requirements.txt
           python scripts/make_update_manifest.py --slug clipboard-manager --version "${{ steps.version.outputs.version }}" --dist artifacts --out release
       - name: Publish release
         if: steps.version.outputs.exists == 'false'

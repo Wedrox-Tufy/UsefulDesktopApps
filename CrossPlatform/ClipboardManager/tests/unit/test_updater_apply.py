@@ -255,3 +255,18 @@ def test_apply_macos_app_starts_helper(tmp_path, monkeypatch):
     assert Path(new_arg).parent == Path(work) and Path(work).parent == apps
     assert kw["start_new_session"] is True
     assert kw["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+
+
+def test_writable_probes_with_a_real_file(tmp_path, monkeypatch):
+    # Windows'ta os.access klasör ACL'lerine bakmaz (Program Files "yazılabilir" görünür); karar gerçek denemeyle.
+    monkeypatch.setattr(u.os, "access", lambda *a, **k: False)
+    assert u._writable(tmp_path) is True
+    assert list(tmp_path.iterdir()) == []  # deneme dosyası kalmaz
+    monkeypatch.setattr(u.os, "access", lambda *a, **k: True)
+
+    def denied(*a, **k):
+        raise PermissionError("erişim engellendi")
+
+    monkeypatch.setattr(u.tempfile, "TemporaryFile", denied)
+    assert u._writable(tmp_path) is False
+    assert u._writable(tmp_path / "yok") is False

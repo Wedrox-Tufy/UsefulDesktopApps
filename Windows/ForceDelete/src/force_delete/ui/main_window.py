@@ -729,8 +729,11 @@ class MainWindow:
         if self._closed:
             return
         version = event.manifest.version if event.manifest else ""
-        if event.kind == "up_to_date" and manual:
-            self._set_status(f"{APP_DISPLAY_NAME} güncel (v{__version__}).")
+        if event.kind == "up_to_date":
+            self.update_text.set("")
+            self._release_url = ""
+            if manual:
+                self._set_status(f"{APP_DISPLAY_NAME} güncel (v{__version__}).")
         elif event.kind == "downloading" and manual:
             self._set_status(f"v{version} indiriliyor…")
         elif event.kind == "error" and manual:

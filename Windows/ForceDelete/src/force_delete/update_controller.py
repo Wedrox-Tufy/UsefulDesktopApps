@@ -107,6 +107,8 @@ class UpdateController:
             self._manual = False
         if event.kind == "ready":
             self.ready = event
+        elif event.kind in ("up_to_date", "manual"):
+            self.ready = None  # bekleyen sürüm geri çekilmiş olabilir: kapanışta kurulmaz
         self._listener(event, manual)
 
     def install_if_ready(self) -> bool:
