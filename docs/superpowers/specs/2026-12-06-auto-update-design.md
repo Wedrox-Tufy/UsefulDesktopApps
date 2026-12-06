@@ -126,8 +126,19 @@ Kullanıcı 1'i seçti.
 - İmza anahtarı: tek bir depo geneli anahtar çifti. Özel anahtar GitHub Actions secret'ı
   `UPDATE_SIGNING_KEY` (32 baytlık seed, base64). Açık anahtar her uygulamanın `updater.py`'sine sabit
   olarak gömülür. CI'da imzalama `cryptography` ile yapılır (yalnızca yayın işinde kurulur).
-- Anahtar çiftini uygulama sırasında Claude üretir; özel anahtarı sohbete yazmadan GitHub API ile secret
-  olarak kaydeder (kullanıcının onayıyla) ve yerel kopyayı siler. Açık anahtar koda girer.
+- **Anahtarları kim üretir (kullanıcının kararı: B):** Ed25519 anahtarı ve macOS sertifikası (§8) uygulama
+  sırasında Claude tarafından bu oturumda, depoya eklenecek `scripts/generate_signing_keys.py` ile üretilir.
+  Bu oturumun GitHub erişimi Actions secret'larına yazamıyor (API 403), bu yüzden:
+  1. Betik, secret değerlerini ve yedeği tek bir dosyada (`signing-keys-backup.txt`, oturumun geçici
+     klasöründe, depoya **asla** eklenmez) üretir; dosya kullanıcıya dosya kartı olarak gönderilir.
+     Gizli değerler sohbet metnine yazılmaz.
+  2. Kullanıcı üç değeri GitHub › Settings › Secrets and variables › Actions'a ekler
+     (`UPDATE_SIGNING_KEY`, `MACOS_SIGNING_P12`, `MACOS_SIGNING_P12_PASSWORD`) ve dosyayı parola
+     yöneticisinde saklar.
+  3. Claude geçici kopyaları siler. Açık anahtar ve sertifikanın ortak adı koda girer.
+  Secret'lar eklenene kadar yayın işi imza adımında açık bir hata mesajıyla durur (yarım Release
+  oluşturmaz); geri kalan her şey (testler, paketler) çalışmaya devam eder. Aynı betik ileride kullanıcının
+  kendi bilgisayarında anahtar yenilemek için de kullanılabilir.
 - Doğrulama sırası: imza → `app` alanı beklenen slug mu → `version` alanı Release etiketiyle aynı mı →
   indirilen varlığın boyutu ve SHA-256'sı. Herhangi biri tutmazsa güncelleme iptal, hata günlüğe yazılır,
   kullanıcıya rahatsız edici bir uyarı gösterilmez (bir sonraki kontrolde yeniden denenir).
