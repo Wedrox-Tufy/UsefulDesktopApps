@@ -82,16 +82,6 @@ class FakeBackend:
         self.menu = False
 
 
-@pytest.fixture(scope="module")
-def tk_root():
-    # Tek bir Tk yorumlayıcısı: Windows'ta art arda çok sayıda tk.Tk() oluşturmak zaman zaman
-    # "invalid command name tcl_findLibrary" hatası veriyor. Her pencere bir Toplevel olur.
-    root = tk.Tk()
-    root.withdraw()
-    yield root
-    root.destroy()
-
-
 @pytest.fixture
 def make_window(tk_root):
     created = []

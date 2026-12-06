@@ -16,7 +16,7 @@ from force_delete.core.models import Result, Status  # noqa: E402
 from force_delete.ui import main_window  # noqa: E402
 from force_delete.updater import Manifest, UpdateEvent  # noqa: E402
 
-from .test_ui import FakeBackend, idle, pump, tk_root  # noqa: E402,F401
+from .test_ui import FakeBackend, idle, pump  # noqa: E402
 
 needs_display = pytest.mark.skipif(sys.platform.startswith("linux") and not os.environ.get("DISPLAY"),
                                    reason="ekran yok (xvfb-run ile çalıştırın)")
