@@ -6,16 +6,27 @@ Mouse Jiggler - Windows sistem tepsisi uygulaması.
 - İstenirse ekranın kapanmasını ve bilgisayarın uyumasını engeller.
 - Fareyi/klavyeyi sen kullanırken hiçbir şey yapmaz.
 - Ayarlar %APPDATA%\\MouseJiggler\\settings.json dosyasında saklanır.
+- Güncellemeleri GitHub'dan denetler ve kendini günceller (ayardan kapatılabilir).
 """
 
 import ctypes
 import json
 import os
+import shutil
 import sys
 import threading
+import webbrowser
 from ctypes import wintypes
+from pathlib import Path
+
+import updater
+
+__version__ = "1.0.0"
 
 APP_NAME = "MouseJiggler"
+UPDATE_SLUG = "mouse-jiggler"
+UPDATE_FIRST_CHECK = 60  # saniye: açılıştan 1 dk sonra
+UPDATE_TICK = 3600  # saatte bir bak; asıl aralığı (24 saat) güncelleyici belirler
 INTERVAL_CHOICES = [30, 60, 120, 300]  # saniye
 CHECK_EVERY = 2  # bosta kalma suresini kac saniyede bir kontrol edelim
 
@@ -24,6 +35,7 @@ DEFAULT_SETTINGS = {
     "interval": 60,
     "keep_display_on": True,
     "start_with_windows": False,
+    "auto_update": True,
 }
 
 
@@ -252,6 +264,114 @@ class Jiggler:
 # Sistem tepsisi arayuzu
 # --------------------------------------------------------------------------- #
 
+# --------------------------------------------------------------------------- #
+# Otomatik güncelleme
+# --------------------------------------------------------------------------- #
+
+def update_data_dir():
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    return Path(base) / APP_NAME
+
+
+def install_onefile(downloaded, current_exe, pid, apply=updater.apply_onefile):
+    """İndirilen exe'yi önce çalışan exe'nin yanına (``.new``) kopyalar: farklı sürücüler arasında taşıma
+    (os.replace) çalışmaz. Sonra takas edip yeni exe'yi ``--after-update PID`` ile başlatır."""
+    current_exe = Path(current_exe)
+    sibling = current_exe.with_name(current_exe.name + ".new")
+    try:
+        shutil.copyfile(downloaded, sibling)
+    except OSError as exc:
+        raise updater.UpdateError(f"Yeni sürüm kopyalanamadı: {exc}") from exc
+    apply(sibling, current_exe, pid)
+
+
+class AutoUpdate:
+    """Tepsi uygulamasının güncelleme mantığı; olaylar arka plan iş parçacığından gelir."""
+
+    def __init__(self, settings, notify, quit_app, refresh_menu, *, updater_factory=None, installer=None):
+        self.settings = settings
+        self.notify = notify
+        self.quit_app = quit_app
+        self.refresh_menu = refresh_menu
+        self.offer = None  # elle kurulacak sürümün manifesti
+        self._manual = False
+        self._stop = threading.Event()
+        self._installer = installer or (lambda file: install_onefile(file, Path(sys.executable), os.getpid()))
+        factory = updater_factory or (lambda on_event: updater.Updater(
+            UPDATE_SLUG, __version__, update_data_dir(),
+            updater.install_kind(Path(sys.executable), onefile=True), on_event))
+        self.updater = factory(self._on_event)
+
+    @classmethod
+    def create(cls, settings, notify, quit_app, refresh_menu):
+        """Paketlenmiş exe'de güncelleyiciyi kurar; kaynaktan çalışırken ya da kapatılmışsa ``None``."""
+        if updater.updates_disabled():
+            return None
+        return cls(settings, notify, quit_app, refresh_menu)
+
+    def start(self):
+        notice = self.updater.take_notice()
+        if notice:
+            self.notify(f"Mouse Jiggler v{notice} sürümüne güncellendi.")
+        if updater.smoke_mode():
+            self.check(manual=True)
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def stop(self):
+        self._stop.set()
+
+    def _loop(self):
+        delay = UPDATE_FIRST_CHECK
+        while not self._stop.wait(delay):
+            self.tick()
+            delay = UPDATE_TICK
+
+    def tick(self):
+        if self.settings.get("auto_update", True):
+            self.check(manual=False)
+
+    def check(self, manual):
+        self._manual = self._manual or manual
+        self.updater.check(manual)
+
+    def toggle_auto(self):
+        self.settings["auto_update"] = not self.settings.get("auto_update", True)
+
+    def offer_label(self):
+        return f"Güncelle (v{self.offer.version})" if self.offer else None
+
+    def open_offer(self, opener=webbrowser.open):
+        if self.offer:
+            opener(self.offer.notes_url)
+
+    def _on_event(self, event):
+        manual = self._manual
+        if event.kind in ("up_to_date", "error", "ready", "manual"):
+            self._manual = False
+        if event.kind == "up_to_date" and manual:
+            self.notify(f"Mouse Jiggler güncel (v{__version__}).")
+        elif event.kind == "error" and manual:
+            self.notify(event.message)
+        elif event.kind == "manual":
+            self._offer(event.manifest, f"Mouse Jiggler v{event.manifest.version} yayınlandı. "
+                                        "Tepsi menüsünden indirebilirsin.")
+        elif event.kind == "ready":
+            try:
+                self.updater.mark_installed(event.manifest.version)
+                self._installer(event.file)
+            except (updater.UpdateError, OSError) as exc:
+                self._offer(event.manifest, f"Güncelleme kurulamadı: {exc}", force=True)
+                return
+            self.quit_app()  # yeni sürüm bu süreç kapanınca başlar
+
+    def _offer(self, manifest, message, force=False):
+        first = self.offer is None or self.offer.version != manifest.version
+        self.offer = manifest
+        if first or force:
+            self.notify(message)
+        self.refresh_menu()
+
+
 def interval_label(seconds):
     return f"{seconds} saniye" if seconds < 60 else f"{seconds // 60} dakika"
 
@@ -305,9 +425,28 @@ def run_tray(win, settings):
     def interval_checked(seconds):
         return lambda item: settings["interval"] == seconds
 
-    def quit_app(icon, item):
+    def quit_app(icon=None, item=None):
         jiggler.stop()
-        icon.stop()
+        if auto:
+            auto.stop()
+        tray_icon.stop()
+
+    def toggle_auto_update(icon, item):
+        auto.toggle_auto()
+        refresh(icon)
+
+    auto = AutoUpdate.create(settings, lambda msg: tray_icon.notify(msg, "Mouse Jiggler"), quit_app,
+                             lambda: tray_icon.update_menu())
+    update_items = []
+    if auto:
+        update_items = [
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(lambda item: auto.offer_label() or "", lambda icon, item: auto.open_offer(),
+                             visible=lambda item: auto.offer is not None),
+            pystray.MenuItem("Güncellemeleri denetle…", lambda icon, item: auto.check(manual=True)),
+            pystray.MenuItem("Güncellemeleri otomatik denetle", toggle_auto_update,
+                             checked=lambda item: settings["auto_update"]),
+        ]
 
     menu = pystray.Menu(
         pystray.MenuItem("Aktif", toggle_active, checked=lambda item: settings["active"], default=True),
@@ -320,34 +459,61 @@ def run_tray(win, settings):
         ),
         pystray.MenuItem("Ekranı açık tut", toggle_display, checked=lambda item: settings["keep_display_on"]),
         pystray.MenuItem("Windows ile başlat", toggle_startup, checked=lambda item: settings["start_with_windows"]),
+        *update_items,
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Çıkış", quit_app),
     )
 
-    icon = pystray.Icon(APP_NAME, make_icon_image(settings["active"]), "Mouse Jiggler", menu)
+    tray_icon = pystray.Icon(APP_NAME, make_icon_image(settings["active"]), "Mouse Jiggler", menu)
 
     def setup(icon):
         icon.visible = True
         refresh(icon)
         jiggler.start()
+        if auto:
+            auto.start()
 
-    icon.run(setup=setup)
+    tray_icon.run(setup=setup)
 
 
-def main():
-    if sys.platform != "win32":
-        sys.exit("Bu uygulama yalnızca Windows'ta çalışır.")
+def _after_update_pid(argv):
+    if "--after-update" in argv:
+        i = argv.index("--after-update")
+        if i + 1 < len(argv) and argv[i + 1].isdigit():
+            return int(argv[i + 1])
+    return None
 
-    win = Win32()
-    if not win.acquire_single_instance(f"Local\\{APP_NAME}_single_instance"):
-        win.message_box("Mouse Jiggler zaten çalışıyor. Sistem tepsisine (saat yanındaki ^ okuna) bak.")
-        return
 
+def _load_real_settings():
     settings = load_settings()
     settings["start_with_windows"] = is_startup_enabled()  # gercek durum kayit defterinde
     if settings["start_with_windows"]:
         set_startup(True)  # .exe tasindiysa yolu guncelle
-    run_tray(win, settings)
+    return settings
+
+
+def main(argv=None, *, platform=sys.platform, win_factory=None, finish_update=updater.finish_onefile_update,
+         tray=None, settings_loader=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if "--version" in argv:
+        if sys.stdout is not None:  # --noconsole ile paketlenince stdout yoktur
+            print(f"{APP_NAME} {__version__}")
+        return
+    if platform != "win32":
+        sys.exit("Bu uygulama yalnızca Windows'ta çalışır.")
+
+    # Güncelleme sonrası: eski süreç kapanmadan tek örnek kilidi alınamaz; önce onun çıkmasını bekle.
+    pid = _after_update_pid(argv)
+    if pid is not None:
+        finish_update(Path(sys.executable), pid)
+
+    win = (win_factory or Win32)()
+    if not win.acquire_single_instance(f"Local\\{APP_NAME}_single_instance"):
+        win.message_box("Mouse Jiggler zaten çalışıyor. Sistem tepsisine (saat yanındaki ^ okuna) bak.")
+        return
+
+    settings = (settings_loader or _load_real_settings)()
+    (tray or run_tray)(win, settings)
 
 
 if __name__ == "__main__":

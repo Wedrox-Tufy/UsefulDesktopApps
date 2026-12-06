@@ -199,8 +199,8 @@ class MainWindow(QMainWindow):
         for action in (self.act_sort_name, self.act_sort_name_desc, self.act_sort_date, self.act_reverse):
             self.sort_menu.addAction(action)
 
-        help_menu = bar.addMenu("&Yardım")
-        help_menu.addAction(self.act_about)
+        self.help_menu = bar.addMenu("&Yardım")
+        self.help_menu.addAction(self.act_about)
 
     def _build_toolbar(self) -> None:
         toolbar = QToolBar("Araçlar")

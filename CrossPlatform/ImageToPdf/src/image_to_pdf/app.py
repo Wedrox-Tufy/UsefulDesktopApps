@@ -144,10 +144,18 @@ def run_gui(args: argparse.Namespace) -> int:
     if args.smoke_test:
         return _smoke_test(app, window, args)
 
+    from .update_controller import UpdateController
+
+    updates = UpdateController.create(window, window.settings)
     window.show()
     if args.files:
         window.add_paths(args.files)
-    return app.exec()
+    if updates is not None:
+        updates.start()
+    code = app.exec()
+    if updates is not None:
+        updates.finish()  # hazır güncelleme varsa uygulama kapanırken kurulur
+    return code
 
 
 def _smoke_test(app, window, args) -> int:

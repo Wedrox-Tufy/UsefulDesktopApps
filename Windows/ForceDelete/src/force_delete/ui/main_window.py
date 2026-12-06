@@ -11,13 +11,14 @@ import os
 import queue
 import sys
 import tkinter as tk
+import webbrowser
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 
-from .. import APP_DISPLAY_NAME, MENU_TEXT, __version__
+from .. import APP_DISPLAY_NAME, MENU_TEXT, __version__, updater
 from ..core.models import Inspection, Locker, LockerKind, Result, Status
 
 STATUS_TEXT = {
@@ -80,8 +81,9 @@ def resource_path(name: str) -> Path | None:
 
 class MainWindow:
     def __init__(self, root: tk.Tk, backend, paths: list[str] | None = None, permanent: bool = False,
-                 smoke_report: str | None = None):
+                 smoke_report: str | None = None, updates=None):
         self.root = root
+        self.updates = updates
         self.backend = backend
         self.smoke_report = smoke_report
         self.items: dict[str, Item] = {}
@@ -96,6 +98,9 @@ class MainWindow:
         self.permanent = tk.BooleanVar(value=permanent)
         self.status_text = tk.StringVar()
         self.detail_text = tk.StringVar()
+        self.update_text = tk.StringVar()
+        self._release_url = ""
+        self.auto_update = tk.BooleanVar(value=updates.auto_enabled if updates else True)
 
         self._build()
         self.root.after(50, self._poll)
@@ -103,6 +108,11 @@ class MainWindow:
             self.add_paths(paths)
         else:
             self._set_status("Hazır.")
+        if updates is not None:
+            updates.attach(self.post, self._on_update_event)
+            notice = updates.start()
+            if notice:
+                self._set_status(f"{APP_DISPLAY_NAME} v{notice} sürümüne güncellendi.")
 
     # --- Kurulum ----------------------------------------------------------------------------------------
 
@@ -123,6 +133,7 @@ class MainWindow:
         line = tkfont.nametofont("TkDefaultFont").metrics("linespace")
         style.configure("Treeview", rowheight=line + 8)
         style.configure("Hint.TLabel", foreground="#666666")
+        style.configure("Link.TLabel", foreground="#0b62c4")
         style.configure("Danger.TButton")
 
         outer = ttk.Frame(root, padding=12)
@@ -225,6 +236,15 @@ class MainWindow:
         self.menu_label = ttk.Label(bar, style="Hint.TLabel")
         self.menu_button = ttk.Button(bar, command=self.toggle_menu)
         ttk.Label(bar, text=f"{APP_DISPLAY_NAME} v{__version__}", style="Hint.TLabel").pack(side="left")
+        if self.updates is not None:
+            check = ttk.Label(bar, text="Güncellemeleri denetle", style="Link.TLabel", cursor="hand2")
+            check.pack(side="left", padx=(10, 0))
+            check.bind("<Button-1>", lambda _e: self.check_updates())
+            ttk.Checkbutton(bar, text="Otomatik", variable=self.auto_update,
+                            command=self._toggle_auto_update).pack(side="left", padx=(6, 0))
+            self.update_label = ttk.Label(bar, textvariable=self.update_text, style="Link.TLabel", cursor="hand2")
+            self.update_label.pack(side="left", padx=(10, 0))
+            self.update_label.bind("<Button-1>", lambda _e: self.open_update())
         if self.backend.menu_supported():
             self.menu_button.pack(side="right")
             self.menu_label.pack(side="right", padx=(0, 8))
@@ -614,7 +634,7 @@ class MainWindow:
         if self.permanent.get():
             args.append("--permanent")
         if self.backend.relaunch_as_admin(args):
-            self.close()
+            self.close(install=False)  # yönetici olarak açılan yeni pencere güncellemeyi kendisi kurar
         else:
             self._set_status("Yönetici izni verilmedi.")
 
@@ -675,12 +695,55 @@ class MainWindow:
         except tk.TclError:
             pass
 
-    def close(self) -> None:
+    def close(self, install: bool = True) -> None:
         if self._closed:
             return
         self._closed = True
+        busy = self._pending > 0 or any(item.busy for item in self.items.values())
         self._executor.shutdown(wait=False, cancel_futures=True)
         self.root.destroy()
+        if install and not busy and self.updates is not None:
+            self.updates.install_if_ready()  # silme sürüyorsa kurulmaz; bir sonraki kapanışta yeniden denenir
+
+    # --- Güncelleme --------------------------------------------------------------------------------------
+
+    def check_updates(self) -> None:
+        if self.updates is not None:
+            self._set_status("Güncellemeler denetleniyor…")
+            self.updates.check(manual=True)
+
+    def _toggle_auto_update(self) -> None:
+        if self.updates is not None:
+            self.updates.set_auto(self.auto_update.get())
+
+    def open_update(self) -> None:
+        """Hazır güncellemede pencereyi kapatıp kurar; kendiliğinden kurulamıyorsa Release sayfasını açar."""
+        if self.updates is None:
+            return
+        if self.updates.ready is not None:
+            self.close()
+        elif self._release_url:
+            webbrowser.open(self._release_url)
+
+    def _on_update_event(self, event, manual: bool) -> None:
+        if self._closed:
+            return
+        version = event.manifest.version if event.manifest else ""
+        if event.kind == "up_to_date" and manual:
+            self._set_status(f"{APP_DISPLAY_NAME} güncel (v{__version__}).")
+        elif event.kind == "downloading" and manual:
+            self._set_status(f"v{version} indiriliyor…")
+        elif event.kind == "error" and manual:
+            self._set_status(event.message)
+        elif event.kind == "manual":
+            self._release_url = event.manifest.notes_url
+            self.update_text.set(f"Güncelle (v{version})")
+        elif event.kind == "ready":
+            self.update_text.set(f"Kapatınca v{version} kurulacak")
+            if manual:
+                self._set_status(f"v{version} indirildi; pencereyi kapatınca kurulacak.")
+            if updater.smoke_mode():
+                self.close()
 
     # --- CI duman testi ----------------------------------------------------------------------------------
 
@@ -718,9 +781,10 @@ def _count(items: list[Item]) -> str:
     return f"{len(items)} öğe"
 
 
-def run(backend, paths: list[str], permanent: bool = False, server=None, smoke_report: str | None = None) -> int:
+def run(backend, paths: list[str], permanent: bool = False, server=None, smoke_report: str | None = None,
+        updates=None) -> int:
     root = tk.Tk()
-    window = MainWindow(root, backend, paths, permanent, smoke_report)
+    window = MainWindow(root, backend, paths, permanent, smoke_report, updates)
     if server is not None:
         server.serve(lambda new_paths: window.post(lambda: window.add_paths(new_paths) if new_paths
                                                    else window.bring_to_front()))

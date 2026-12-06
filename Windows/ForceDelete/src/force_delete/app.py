@@ -112,7 +112,12 @@ def run_gui(args: argparse.Namespace) -> int:
     from .ui.main_window import run
 
     report = args.report if args.smoke_test else None
-    return run(Backend(args.classes_key), args.paths, args.permanent, server, report)
+    updates = None
+    if not args.smoke_test:
+        from .update_controller import UpdateController
+
+        updates = UpdateController.create()  # paketlenmemişse ya da kapatılmışsa None
+    return run(Backend(args.classes_key), args.paths, args.permanent, server, report, updates=updates)
 
 
 def main(argv: list[str] | None = None) -> int:
