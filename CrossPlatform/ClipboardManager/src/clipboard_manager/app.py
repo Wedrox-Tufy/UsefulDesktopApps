@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import sqlite3
 import sys
+import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Optional, Sequence
@@ -25,7 +27,14 @@ from .platform import create_platform_services
 from .platform.base import HotkeyConflictError, HotkeyError, PlatformServices
 from .services.monitor import DEFAULT_INTERVAL_MS, ClipboardMonitor
 from .services.paste import PasteController, PasteResult
-from .storage.crypto import Cipher, FileKeyStore, KeyringKeyStore, KeyStore, load_or_create_master_key
+from .storage.crypto import (
+    Cipher,
+    FileKeyStore,
+    KeyringKeyStore,
+    KeyStore,
+    MissingKeyError,
+    load_or_create_master_key,
+)
 from .storage.sqlite_repository import SqliteHistoryRepository
 from .ui.icons import app_icon
 from .ui.popup import HistoryPopup
@@ -37,6 +46,24 @@ from .ui.tray import TrayController
 log = logging.getLogger(__name__)
 
 LIMITS_INTERVAL_MS = 60 * 60 * 1000
+
+
+class StartupCancelled(Exception):
+    """Kullanıcı açılışta uygulamayı kapatmayı seçti (ör. geçmiş anahtarına erişilemedi)."""
+
+
+def database_has_entries(path: Path) -> bool:
+    """Veritabanında (çözmeden) en az bir kayıt var mı? Okunamazsa dolu sayılır."""
+    if not path.exists() or path.stat().st_size == 0:
+        return False
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            return conn.execute("SELECT EXISTS(SELECT 1 FROM entries)").fetchone()[0] == 1
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return True
 
 
 class AppController(QObject):
@@ -73,7 +100,7 @@ class AppController(QObject):
         first_run = not self.paths.settings_file.exists()
         self.settings = self.settings_store.load()
 
-        key, store_name = load_or_create_master_key(self._key_store, self._fallback_key_store)
+        key, store_name = self._load_key()
         log.info("Şifreleme anahtarı deposu: %s", store_name)
         self.cipher = Cipher(key)
         self.repository = SqliteHistoryRepository(self.paths.database_file, self.cipher)
@@ -143,6 +170,53 @@ class AppController(QObject):
                 APP_DISPLAY_NAME,
                 f"Arka planda çalışıyor. Geçmişi açmak için {self.hotkey_label()} tuşlarına basın.",
             )
+
+    def _load_key(self) -> tuple[bytes, str]:
+        """Geçmiş varken anahtar okunamazsa yeni anahtar üretmez; kullanıcıya sorar (geçmiş silinmez)."""
+        has_history = database_has_entries(self.paths.database_file)
+        while True:
+            try:
+                return load_or_create_master_key(self._key_store, self._fallback_key_store,
+                                                 allow_create=not has_history)
+            except MissingKeyError:
+                log.warning("Geçmiş şifreleme anahtarına erişilemedi.")
+                choice = self._ask_missing_key()
+                if choice == "retry":
+                    continue
+                if choice == "new":
+                    self._move_unreadable_database()
+                    has_history = False
+                    continue
+                raise StartupCancelled() from None
+
+    def _move_unreadable_database(self) -> None:
+        db = self.paths.database_file
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        target = db.with_name(f"{db.stem}-unreadable-{stamp}{db.suffix}")
+        for suffix in ("", "-wal", "-shm"):
+            src = Path(f"{db}{suffix}")
+            if src.exists():
+                os.replace(src, Path(f"{target}{suffix}"))
+        log.warning("Okunamayan geçmiş kenara alındı: %s", target.name)
+
+    def _ask_missing_key(self) -> str:
+        """'retry' | 'new' | 'quit'."""
+        box = QMessageBox()
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(APP_DISPLAY_NAME)
+        box.setText("Geçmiş şifreleme anahtarına erişilemedi.")
+        box.setInformativeText(
+            "Kayıtlı pano geçmişin şifreli ve anahtarı okunamadı (ör. anahtar zinciri izni reddedildi). "
+            "Tekrar deneyebilir ya da yeni bir geçmişle başlayabilirsin; eski geçmiş silinmez, "
+            "veri klasöründe kenara alınır."
+        )
+        retry = box.addButton("Tekrar dene", QMessageBox.ButtonRole.AcceptRole)
+        new = box.addButton("Yeni geçmiş başlat", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("Çık", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(retry)
+        box.exec()
+        clicked = box.clickedButton()
+        return "retry" if clicked is retry else "new" if clicked is new else "quit"
 
     def shutdown(self) -> None:
         if getattr(self, "_shut_down", False):
@@ -424,6 +498,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     controller = AppController(services, paths)
     try:
         controller.start()
+    except StartupCancelled:
+        log.info("Kullanıcı açılışta çıkmayı seçti.")
+        return 0
     except Exception:
         log.exception("Uygulama başlatılamadı")
         QMessageBox.critical(None, APP_DISPLAY_NAME, "Uygulama başlatılamadı. Ayrıntılar günlük dosyasında:\n"

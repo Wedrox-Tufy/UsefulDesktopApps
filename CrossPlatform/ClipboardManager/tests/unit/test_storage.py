@@ -85,6 +85,16 @@ class TestMasterKey:
         key, name = load_or_create_master_key(MemoryKeyStore(), fallback)
         assert key == b"k" * 32 and name == "file"
 
+    def test_missing_key_not_created_when_creation_disallowed(self):
+        from clipboard_manager.storage.crypto import MissingKeyError
+
+        primary, fallback = MemoryKeyStore(), MemoryKeyStore()
+        with pytest.raises(MissingKeyError):
+            load_or_create_master_key(primary, fallback, allow_create=False)
+        assert primary.get() is None and fallback.get() is None
+        primary.set(b"p" * 32)
+        assert load_or_create_master_key(primary, fallback, allow_create=False) == (b"p" * 32, "memory")
+
 
 class TestSqliteRepository:
     def make(self, tmp_path, cipher):

@@ -288,3 +288,73 @@ def test_capacity_limit_25_on_start_and_live(tmp_path, key_store, qtbot):
         assert app.history.entries[-1].content.text == "kayıt 6"
     finally:
         app.shutdown()
+
+
+def _app_with_lost_key(tmp_path, key_store, monkeypatch, answers):
+    """Geçmişi olan bir veri klasörünü, anahtarı kaybolmuş (yeni, boş anahtar depoları) olarak açar."""
+    first = AppController(fake_services(), AppPaths(tmp_path), key_store, MemoryKeyStore(), show_tray=False)
+    first.start()
+    copy(first, "eski kayıt")
+    first.shutdown()
+    asked = []
+
+    def ask(self):
+        asked.append(True)
+        return answers.pop(0)
+
+    monkeypatch.setattr(AppController, "_ask_missing_key", ask)
+    return AppController(fake_services(), AppPaths(tmp_path), MemoryKeyStore(), MemoryKeyStore(), show_tray=False), asked
+
+
+def test_missing_key_with_existing_db_does_not_create_new_key(tmp_path, key_store, monkeypatch, qtbot):
+    from clipboard_manager.app import StartupCancelled
+
+    app, asked = _app_with_lost_key(tmp_path, key_store, monkeypatch, ["quit"])
+    before = (tmp_path / "history.db").read_bytes()
+    with pytest.raises(StartupCancelled):
+        app.start()
+    assert asked == [True]
+    assert app._key_store.get() is None and app._fallback_key_store.get() is None
+    assert (tmp_path / "history.db").read_bytes() == before  # dokunulmadı
+
+
+def test_new_history_moves_old_db_aside(tmp_path, key_store, monkeypatch, qtbot):
+    app, asked = _app_with_lost_key(tmp_path, key_store, monkeypatch, ["new"])
+    app.start()
+    try:
+        aside = list(tmp_path.glob("history-unreadable-*.db"))
+        assert len(aside) == 1 and aside[0].stat().st_size > 0
+        assert len(app.history) == 0 and app._key_store.get() is not None
+    finally:
+        app.shutdown()
+    # eski dosya hâlâ eski anahtarla okunabilir
+    import sqlite3
+
+    assert sqlite3.connect(aside[0]).execute("SELECT count(*) FROM entries").fetchone()[0] == 1
+
+
+def test_retry_succeeds_when_key_reappears(tmp_path, key_store, monkeypatch, qtbot):
+    app, asked = _app_with_lost_key(tmp_path, key_store, monkeypatch, ["retry"])
+    original = AppController._ask_missing_key
+
+    def ask_and_restore(self):
+        self._key_store.set(key_store.get())  # ör. kullanıcı anahtar zinciri iznini verdi
+        return original(self)
+
+    monkeypatch.setattr(AppController, "_ask_missing_key", ask_and_restore)
+    app.start()
+    try:
+        assert [e.content.text for e in app.history.entries] == ["eski kayıt"]
+    finally:
+        app.shutdown()
+
+
+def test_fresh_install_still_creates_key(tmp_path, monkeypatch, qtbot):
+    monkeypatch.setattr(AppController, "_ask_missing_key", lambda self: pytest.fail("sorulmamalı"))
+    primary = MemoryKeyStore()
+    app = AppController(fake_services(), AppPaths(tmp_path), primary, MemoryKeyStore(), show_tray=False)
+    app.start()
+    try:
+        assert primary.get() is not None
+    finally:
+        app.shutdown()

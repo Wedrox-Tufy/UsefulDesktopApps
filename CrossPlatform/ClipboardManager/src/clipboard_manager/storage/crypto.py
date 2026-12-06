@@ -161,8 +161,13 @@ def _safe_get(store: KeyStore) -> Optional[bytes]:
     return key if key and len(key) == KEY_SIZE else None
 
 
-def load_or_create_master_key(primary: KeyStore, fallback: KeyStore) -> tuple[bytes, str]:
-    """Mevcut anahtarı bulur, yoksa üretip mümkün olan en güvenli depoya yazar.
+class MissingKeyError(Exception):
+    """Anahtar bulunamadı ve yenisinin üretilmesine izin verilmedi (mevcut geçmiş okunamaz olurdu)."""
+
+
+def load_or_create_master_key(primary: KeyStore, fallback: KeyStore, *,
+                              allow_create: bool = True) -> tuple[bytes, str]:
+    """Mevcut anahtarı bulur, yoksa (``allow_create`` ise) üretip mümkün olan en güvenli depoya yazar.
 
     Dönen değer: (anahtar, kullanılan deponun adı)
     """
@@ -171,6 +176,8 @@ def load_or_create_master_key(primary: KeyStore, fallback: KeyStore) -> tuple[by
         if key:
             return key, store.name
 
+    if not allow_create:
+        raise MissingKeyError("Şifreleme anahtarı bulunamadı")
     key = secrets.token_bytes(KEY_SIZE)
     try:
         primary.set(key)
