@@ -17,8 +17,11 @@ import binascii
 import hashlib
 import json
 import os
+import plistlib
 import re
+import secrets
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -536,3 +539,194 @@ class Updater:
         state.pending_notice = ""
         self._save(state)
         return version if version == self.current_version else ""
+
+
+# --------------------------------------------------------------------------------------------- #
+# Kurulum
+# --------------------------------------------------------------------------------------------- #
+
+DETACHED_PROCESS = 0x00000008
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+_SYNCHRONIZE = 0x00100000
+
+
+def _writable(folder: Path) -> bool:
+    return folder.is_dir() and os.access(folder, os.W_OK)
+
+
+def app_bundle_of(executable: Path) -> Path | None:
+    """``…/X.app/Contents/MacOS/X`` → ``…/X.app``."""
+    executable = Path(executable)
+    if len(executable.parents) < 3:
+        return None
+    bundle = executable.parents[2]
+    if bundle.suffix != ".app" or executable.parent.name != "MacOS" or executable.parents[1].name != "Contents":
+        return None
+    return bundle
+
+
+def install_kind(executable: Path, *, onefile: bool = False, platform: str = sys.platform) -> str | None:
+    """Bu kurulumun kendini güncelleyebileceği paket türü; ``None`` → yalnızca elle güncelleme."""
+    executable = Path(executable)
+    if platform == "win32":
+        if onefile:
+            return "windows-exe" if _writable(executable.parent) else None
+        return "windows-installer" if (executable.parent / "unins000.exe").exists() else None
+    if platform == "darwin":
+        bundle = app_bundle_of(executable)
+        if bundle is not None and bundle.is_dir() and _writable(bundle.parent):
+            return "macos-app"
+    return None
+
+
+def _detached_flags() -> dict:
+    if sys.platform == "win32":
+        return {"creationflags": DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, "close_fds": True}
+    return {"start_new_session": True, "close_fds": True}
+
+
+def inno_command(setup: Path, relaunch: bool) -> list[str]:
+    # /TASKS= (boş liste): hiçbir görev seçilmez; kullanıcının kapattığı kısayol/başlangıç kaydı geri gelmez.
+    command = [str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCANCEL", "/TASKS="]
+    return command + (["/RELAUNCH"] if relaunch else [])
+
+
+def apply_inno(setup: Path, relaunch: bool) -> None:
+    """Inno kurulumunu sessizce ve ayrık süreç olarak başlatır; ardından çağıran uygulama kapanmalıdır."""
+    if sys.platform != "win32":
+        raise UpdateError("Inno kurulumu yalnızca Windows'ta çalışır")
+    subprocess.Popen(inno_command(setup, relaunch), **_detached_flags())
+
+
+def _old_path(current: Path) -> Path:
+    return current.with_name(current.name + ".old")
+
+
+def swap_onefile(new_exe: Path, current_exe: Path) -> None:
+    """Çalışan exe'yi ``.old`` yapıp yenisini yerine koyar (Windows çalışan exe'nin adını değiştirmeye izin verir)."""
+    new_exe, current_exe = Path(new_exe), Path(current_exe)
+    old = _old_path(current_exe)
+    try:
+        old.unlink()
+    except OSError:
+        pass
+    try:
+        os.replace(current_exe, old)
+    except OSError as exc:
+        raise UpdateError(f"Uygulama dosyası değiştirilemedi: {exc}") from exc
+    try:
+        os.replace(new_exe, current_exe)
+    except OSError as exc:
+        try:
+            os.replace(old, current_exe)
+        except OSError:
+            pass
+        raise UpdateError(f"Yeni sürüm yerine konamadı: {exc}") from exc
+
+
+def apply_onefile(new_exe: Path, current_exe: Path, pid: int) -> None:
+    swap_onefile(new_exe, current_exe)
+    subprocess.Popen([str(current_exe), "--after-update", str(pid)], **_detached_flags())
+
+
+def _process_alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel32.OpenProcess(_SYNCHRONIZE, False, pid)
+        if not handle:
+            return False
+        try:
+            return kernel32.WaitForSingleObject(ctypes.c_void_p(handle), 0) == 0x102  # WAIT_TIMEOUT
+        finally:
+            kernel32.CloseHandle(ctypes.c_void_p(handle))
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def wait_for_exit(pid: int, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while _process_alive(pid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def finish_onefile_update(current_exe: Path, pid: int, timeout: float = 30) -> None:
+    """Yeni exe açılışında: eski süreç bitene kadar bekler, sonra ``.old`` dosyasını silmeyi dener."""
+    wait_for_exit(pid, timeout)
+    old = _old_path(Path(current_exe))
+    for _ in range(20):
+        try:
+            old.unlink()
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            time.sleep(0.1)
+
+
+_MACOS_HELPER = r"""
+pid="$1"; old="$2"; new="$3"; relaunch="$4"; work="$5"
+i=0
+while kill -0 "$pid" 2>/dev/null; do
+  i=$((i + 1))
+  if [ "$i" -gt 600 ]; then rm -rf "$work"; exit 1; fi
+  sleep 0.1
+done
+backup="$old.old"
+rm -rf "$backup"
+if mv "$old" "$backup"; then
+  if mv "$new" "$old"; then
+    rm -rf "$backup"
+  else
+    mv "$backup" "$old"
+  fi
+fi
+rm -rf "$work"
+if [ "$relaunch" = 1 ]; then open "$old"; fi
+exit 0
+"""
+
+
+def macos_helper_script() -> str:
+    """Uygulama kapandıktan sonra ``.app`` paketini değiştiren ``/bin/sh`` betiği.
+
+    Argümanlar: ``pid eski_app yeni_app relaunch(0|1) geçici_klasör``. Yeni paket yerine konamazsa eskisi
+    geri konur. ``relaunch=1`` ise sonunda (başarılı ya da değil) yerindeki uygulama açılır.
+    """
+    return _MACOS_HELPER
+
+
+def apply_macos_app(app_zip: Path, app_bundle: Path, bundle_id: str, relaunch: bool, pid: int) -> None:
+    """Zip'i paketin yanındaki geçici klasöre açar, kimliğini doğrular ve değiştirme betiğini başlatır."""
+    app_bundle = Path(app_bundle)
+    work = app_bundle.parent / f".{app_bundle.stem}.update-{secrets.token_hex(4)}"
+    try:
+        work.mkdir()
+        subprocess.run(["ditto", "-x", "-k", str(app_zip), str(work)], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        new = work / app_bundle.name
+        try:
+            with open(new / "Contents" / "Info.plist", "rb") as f:
+                identifier = plistlib.load(f).get("CFBundleIdentifier")
+        except (OSError, ValueError, plistlib.InvalidFileException) as exc:
+            raise UpdateError("Güncelleme paketi okunamadı") from exc
+        if identifier != bundle_id:
+            raise UpdateError("Güncelleme paketi bu uygulamaya ait değil")
+    except (OSError, subprocess.CalledProcessError, UpdateError) as exc:
+        shutil.rmtree(work, ignore_errors=True)
+        raise exc if isinstance(exc, UpdateError) else UpdateError(f"Güncelleme açılamadı: {exc}") from exc
+    subprocess.Popen(["/bin/sh", "-c", macos_helper_script(), "sh", str(pid), str(app_bundle), str(new),
+                      "1" if relaunch else "0", str(work)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
