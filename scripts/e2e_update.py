@@ -230,7 +230,39 @@ def app_env(args, feed: Feed, data_dir: Path) -> dict[str, str]:
 
 def launch(cmd: list[str], env: dict[str, str]) -> subprocess.Popen:
     log("başlat: " + subprocess.list2cmdline(cmd))
-    return subprocess.Popen(cmd, env=env)
+    process = subprocess.Popen(cmd, env=env)
+    # Biten süreç hemen toplanır: gerçek hayatta uygulamayı Finder/launchd/Gezgin başlatır ve toplar. Toplanmayan
+    # (zombi) süreç "kill -0" ile hâlâ yaşıyor görünür ve macOS takas betiği onu bekleyip vazgeçer.
+    threading.Thread(target=process.wait, daemon=True).start()
+    return process
+
+
+def diagnostics(work: Path, feed: Feed | None) -> None:
+    """Başarısızlıkta neyin olup bittiğini log'a döker (gizli bilgi içermez)."""
+    print("::group::e2e tanılama", flush=True)
+    if feed is not None:
+        print("Sunucuya gelen istekler:", *feed.requests, sep="\n  ")
+    states = list(work.rglob("update-state.json"))
+    for base in (os.environ.get("LOCALAPPDATA"), os.environ.get("APPDATA"),
+                 str(Path.home() / "Library" / "Application Support")):
+        if base and Path(base).is_dir():
+            states += [p for p in Path(base).glob("*/update-state.json")] + list(Path(base).glob("*/*/update-state.json"))
+    for state in states:
+        print(f"{state}: {read_text(state)}")
+    print("Çalışma klasörü:")
+    for path in sorted(work.rglob("*")):
+        rel = path.relative_to(work)
+        if len(rel.parts) <= 3:
+            print("  ", rel)
+    if sys.platform == "win32":
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'Jiggler|Clipboard|ImageToPdf|ForceDelete' } "
+                        "| Format-Table ProcessId,ParentProcessId,CreationDate,ExecutablePath,CommandLine -AutoSize -Wrap"])
+    else:
+        out = subprocess.run(["ps", "-axo", "pid,ppid,stat,command"], capture_output=True, text=True).stdout
+        print("\n".join(line for line in out.splitlines()
+                        if any(k in line for k in ("ClipboardManager", "ImageToPdf", "PID", "/bin/sh -c"))))
+    print("::endgroup::", flush=True)
 
 
 def scenario_inno(args, feed: Feed, new_version: str, work: Path, round_: int) -> None:
@@ -310,6 +342,7 @@ def main(argv: list[str] | None = None) -> int:
 
     work = Path(tempfile.mkdtemp(prefix="e2e-update-"))
     feed = Feed(args.slug, args.new_version, args.new, work / "feed")
+    ok = False
     try:
         if sys.platform == "darwin":
             scenario_macos(args, feed, args.new_version, work)
@@ -321,7 +354,10 @@ def main(argv: list[str] | None = None) -> int:
                 scenario_inno(args, feed, args.new_version, work, 2)
         assert any(p.startswith(f"/repos/{REPO}/releases") for p in feed.requests), feed.requests
         log(f"{args.app}: güncelleme testi başarılı ({len(feed.requests)} istek)")
+        ok = True
     finally:
+        if not ok:
+            diagnostics(work, feed)
         feed.close()
     return 0
 

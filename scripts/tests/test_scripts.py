@@ -118,7 +118,8 @@ def test_generate_keys_writes_secrets_only_to_file(tmp_path):
     seed = base64.b64decode(values["UPDATE_SIGNING_KEY"])
     public = Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     assert base64.b64encode(public).decode() == values["UPDATE_PUBLIC_KEY"]
-    assert (out.stat().st_mode & 0o077) == 0
+    if sys.platform != "win32":  # Windows'ta POSIX izin bitleri yok; dosya kullanıcı profilinde kalır
+        assert (out.stat().st_mode & 0o077) == 0
     # p12 parola ile açılır ve kod imzalama sertifikası içerir
     from cryptography.hazmat.primitives.serialization import pkcs12
     from cryptography.x509.oid import ExtendedKeyUsageOID
