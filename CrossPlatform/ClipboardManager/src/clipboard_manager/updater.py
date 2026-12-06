@@ -18,8 +18,13 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
-from collections.abc import Mapping
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -288,3 +293,246 @@ def updates_disabled(env: Mapping[str, str] = os.environ, frozen: bool | None = 
 
 def smoke_mode(env: Mapping[str, str] = os.environ) -> bool:
     return env.get(ENV_SMOKE) == "1" and _override(env) is not None
+
+
+# --------------------------------------------------------------------------------------------- #
+# Ağ ve indirme
+# --------------------------------------------------------------------------------------------- #
+
+_CHUNK = 64 * 1024
+_MAX_METADATA = 4 * 1024 * 1024
+
+
+def user_agent(slug: str, version: str) -> str:
+    return f"UsefulDesktopApps-Updater/{slug}/{version}"
+
+
+def _open(url: str, agent: str, timeout: float, accept: str = "application/octet-stream"):
+    request = urllib.request.Request(url, headers={"User-Agent": agent, "Accept": accept})
+    return urllib.request.urlopen(request, timeout=timeout)  # noqa: S310 - yalnızca https/yerel test beslemesi
+
+
+def _read_small(url: str, agent: str, timeout: float, accept: str = "application/octet-stream") -> bytes:
+    with _open(url, agent, timeout, accept) as response:
+        data = response.read(_MAX_METADATA + 1)
+    if len(data) > _MAX_METADATA:
+        raise UpdateError("Beklenmeyen büyüklükte yanıt")
+    return data
+
+
+def fetch_latest(slug: str, current_version: str, *, feed: str, public_key: bytes,
+                 timeout: float = 30) -> Manifest | None:
+    """Uygulamanın en son yayınlanan sürümünün doğrulanmış manifesti; Release yoksa ``None``."""
+    agent = user_agent(slug, current_version)
+    url = f"{feed.rstrip('/')}/repos/{REPO}/releases?per_page=100"
+    try:
+        releases = json.loads(_read_small(url, agent, timeout, "application/vnd.github+json").decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise UpdateError("Sürüm listesi okunamadı") from exc
+    if not isinstance(releases, list):
+        raise UpdateError("Sürüm listesi okunamadı")
+    release = select_release(releases, slug)
+    if release is None:
+        return None
+    urls = {
+        a.get("name"): a.get("browser_download_url")
+        for a in release.get("assets") or []
+        if isinstance(a, dict) and isinstance(a.get("name"), str) and isinstance(a.get("browser_download_url"), str)
+    }
+    if MANIFEST_NAME not in urls or SIGNATURE_NAME not in urls:
+        raise UpdateError("Sürümde güncelleme bilgisi yok")
+    raw = _read_small(urls[MANIFEST_NAME], agent, timeout)
+    signature = _read_small(urls[SIGNATURE_NAME], agent, timeout)
+    return parse_manifest(raw, signature, slug=slug, tag_version=tag_version(release["tag_name"], slug),
+                          public_key=public_key, asset_urls=urls)
+
+
+def download(asset: Asset, dest_dir: Path, *, user_agent: str, cancel: threading.Event | None = None,
+             timeout: float = 30) -> Path:
+    """Paketi indirir; boyut ve SHA-256 tutmazsa dosyayı silip ``UpdateError`` verir."""
+    dest_dir = Path(dest_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    target = dest_dir / asset.name
+    part = dest_dir / (asset.name + ".part")
+    digest = hashlib.sha256()
+    total = 0
+    try:
+        with _open(asset.url, user_agent, timeout) as response, open(part, "wb") as out:
+            while True:
+                if cancel is not None and cancel.is_set():
+                    raise UpdateError("İndirme iptal edildi")
+                chunk = response.read(_CHUNK)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > asset.size:
+                    raise UpdateError("İndirilen paket beklenenden büyük")
+                digest.update(chunk)
+                out.write(chunk)
+        if total != asset.size or digest.hexdigest() != asset.sha256:
+            raise UpdateError("İndirilen paket doğrulanamadı")
+        os.replace(part, target)
+    except BaseException:
+        for leftover in (part, target):
+            try:
+                leftover.unlink()
+            except OSError:
+                pass
+        raise
+    return target
+
+
+def cleanup(dest_dir: Path, keep: Path | None = None) -> None:
+    """İndirme klasöründe ``keep`` dışındaki her dosyayı siler (yarım kalmış indirmeler dahil)."""
+    try:
+        entries = list(Path(dest_dir).iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if keep is not None and entry == Path(keep):
+            continue
+        try:
+            if entry.is_dir():
+                shutil.rmtree(entry, ignore_errors=True)
+            else:
+                entry.unlink()
+        except OSError:
+            pass
+
+
+def friendly_error(exc: BaseException) -> str:
+    if isinstance(exc, UpdateError):
+        return str(exc)
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code in (403, 429):
+            return "GitHub şu an isteği kabul etmiyor (çok fazla istek). Daha sonra yeniden denenecek."
+        return f"Güncelleme sunucusu hata verdi (HTTP {exc.code})."
+    if isinstance(exc, (urllib.error.URLError, OSError, TimeoutError)):
+        return "Güncelleme sunucusuna ulaşılamadı. İnternet bağlantını kontrol et."
+    return f"Güncelleme denetlenemedi: {exc}"
+
+
+# --------------------------------------------------------------------------------------------- #
+# Orkestratör
+# --------------------------------------------------------------------------------------------- #
+
+@dataclass(frozen=True)
+class UpdateEvent:
+    """``kind``: checking, up_to_date, downloading, ready, manual, error."""
+
+    kind: str
+    manifest: Manifest | None = None
+    file: Path | None = None
+    message: str = ""
+
+
+class Updater:
+    """Kontrol + indirme. ``on_event`` arka plan iş parçacığından çağrılır; arayüze taşımak uygulamanın işi.
+
+    ``asset_kind`` bu kurulumun kendini güncelleyebileceği paket türüdür (``install_kind``); ``None`` ise
+    güncelleme yalnızca elle yapılabilir ve ``manual`` olayı Release sayfasını bildirir.
+    """
+
+    def __init__(self, slug: str, current_version: str, data_dir: Path, asset_kind: str | None,
+                 on_event: Callable[[UpdateEvent], None], *, env: Mapping[str, str] = os.environ,
+                 clock: Callable[[], float] = time.time):
+        self.slug = slug
+        self.current_version = current_version
+        self.asset_kind = asset_kind
+        self.download_dir = Path(data_dir) / "updates"
+        self.state_path = Path(data_dir) / "update-state.json"
+        self.ready: UpdateEvent | None = None
+        self._on_event = on_event
+        self._env = env
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._busy = False
+
+    def _emit(self, event: UpdateEvent) -> None:
+        try:
+            self._on_event(event)
+        except Exception:  # noqa: BLE001 - arayüz hatası güncelleyiciyi durdurmasın
+            pass
+
+    def check(self, manual: bool = False) -> None:
+        """Kontrolü arka planda başlatır (zaten sürüyorsa hiçbir şey yapmaz)."""
+        threading.Thread(target=self.run_check, args=(manual,), name="updater", daemon=True).start()
+
+    def run_check(self, manual: bool = False) -> UpdateEvent | None:
+        """Kontrol + indirme, çağıran iş parçacığında. Son olayı döndürür (atlandıysa ``None``)."""
+        with self._lock:
+            if self._busy:
+                return None
+            state = UpdateState.load(self.state_path)
+            if not manual and not state.due(self._clock()):
+                return None
+            if self.ready is not None and not manual:
+                return None
+            self._busy = True
+        try:
+            return self._run(state)
+        finally:
+            with self._lock:
+                self._busy = False
+
+    def _fail(self, state: UpdateState, exc: BaseException, manifest: Manifest | None = None) -> UpdateEvent:
+        state.last_error = friendly_error(exc)
+        state.last_check = self._clock()
+        self._save(state)
+        event = UpdateEvent("error", manifest, message=state.last_error)
+        self._emit(event)
+        return event
+
+    def _save(self, state: UpdateState) -> None:
+        try:
+            state.save(self.state_path)
+        except OSError:
+            pass
+
+    def _run(self, state: UpdateState) -> UpdateEvent:
+        self._emit(UpdateEvent("checking"))
+        try:
+            feed, key = feed_config(self._env)
+            manifest = fetch_latest(self.slug, self.current_version, feed=feed, public_key=key)
+        except Exception as exc:  # noqa: BLE001 - ağ/doğrulama hatası uygulamayı çökertmesin
+            return self._fail(state, exc)
+        state.last_check = self._clock()
+        state.last_error = ""
+        self._save(state)
+
+        if manifest is None or not needs_update(manifest, self.current_version):
+            event = UpdateEvent("up_to_date", manifest)
+            self._emit(event)
+            return event
+        asset = manifest.assets.get(self.asset_kind) if self.asset_kind else None
+        if asset is None:
+            event = UpdateEvent("manual", manifest, message=manifest.notes_url)
+            self._emit(event)
+            return event
+
+        self._emit(UpdateEvent("downloading", manifest))
+        cleanup(self.download_dir)
+        try:
+            path = download(asset, self.download_dir, user_agent=user_agent(self.slug, self.current_version))
+        except Exception as exc:  # noqa: BLE001
+            return self._fail(state, exc, manifest)
+        event = UpdateEvent("ready", manifest, path)
+        self.ready = event
+        self._emit(event)
+        return event
+
+    def mark_installed(self, version: str) -> None:
+        """Kurulum başlatılmadan hemen önce çağrılır; yeni sürüm açılınca bir kez bildirim gösterilir."""
+        state = UpdateState.load(self.state_path)
+        state.pending_notice = version
+        self._save(state)
+
+    def take_notice(self) -> str:
+        """Bu açılış bir güncellemenin sonucuysa yeni sürüm numarası (bir kez), değilse boş metin."""
+        state = UpdateState.load(self.state_path)
+        if not state.pending_notice:
+            return ""
+        version = state.pending_notice
+        state.pending_notice = ""
+        self._save(state)
+        return version if version == self.current_version else ""
