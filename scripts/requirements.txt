@@ -1,0 +1,3 @@
+# Depo geneli güncelleme betikleri (yalnızca CI ve geliştirici makinesi; uygulamalara girmez)
+cryptography>=42
+pytest>=8

@@ -34,7 +34,7 @@ from pathlib import Path
 REPO = "Wedrox-Tufy/UsefulDesktopApps"
 DEFAULT_FEED = "https://api.github.com"
 # Release'leri imzalayan anahtarın açık yarısı (Ed25519, ham 32 bayt, base64).
-PUBLIC_KEY_B64 = ""
+PUBLIC_KEY_B64 = "2npkLmgjwiYvCN5GPdlyLTx135bg1F9J4Yn3kHjDcMs="
 
 CHECK_INTERVAL = 24 * 3600
 RETRY_AFTER_ERROR = 6 * 3600
