@@ -1,5 +1,6 @@
 """ForceDelete otomatik güncelleme: yalnızca arayüz modunda, kapanırken (silme sürmüyorsa) kurulum."""
 
+import gc
 import json
 import os
 import sys
@@ -15,7 +16,7 @@ from force_delete.core.models import Result, Status  # noqa: E402
 from force_delete.ui import main_window  # noqa: E402
 from force_delete.updater import Manifest, UpdateEvent  # noqa: E402
 
-from .test_ui import FakeBackend, idle, pump  # noqa: E402
+from .test_ui import FakeBackend, idle, pump, tk_root  # noqa: E402,F401
 
 needs_display = pytest.mark.skipif(sys.platform.startswith("linux") and not os.environ.get("DISPLAY"),
                                    reason="ekran yok (xvfb-run ile çalıştırın)")
@@ -112,15 +113,13 @@ def test_auto_update_setting_persisted(tmp_path):
 # --- Pencere -------------------------------------------------------------------------------------------- #
 
 @pytest.fixture
-def make_window(tmp_path):
-    root = tk.Tk()
-    root.withdraw()
+def make_window(tmp_path, tk_root):
     created = []
 
     def factory(paths=(), backend=None):
         installs = []
         controller, up = make_controller(tmp_path, installs)
-        top = tk.Toplevel(root)
+        top = tk.Toplevel(tk_root)
         window = main_window.MainWindow(top, backend or FakeBackend(), list(paths), updates=controller)
         window._ask = lambda *a, **k: True
         window._info = lambda *a, **k: None
@@ -131,7 +130,7 @@ def make_window(tmp_path):
     for w in created:
         if not w._closed:
             w.close(install=False)
-    root.destroy()
+    gc.collect()  # Tk değişkenleri ana iş parçacığında toplansın (yoksa sahte güncelleyicinin iş parçacığında)
 
 
 @needs_display

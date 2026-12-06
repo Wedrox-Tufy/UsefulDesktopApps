@@ -39,6 +39,8 @@ jobs:
     env:
       # Paketlenmiş uygulamalar CI'da gerçek Release'lere bağlanıp kendini güncellemesin (e2e kendi beslemesini verir).
       USEFULAPPS_DISABLE_UPDATE: "1"
+      # Türkçe çıktılar Windows konsolunda (cp1252) hata vermesin.
+      PYTHONUTF8: "1"
     defaults:
       run:
         working-directory: CrossPlatform/ImageToPdf
@@ -49,6 +51,7 @@ jobs:
           python-version: "3.12"
       - name: Updater copies and version
         working-directory: .
+        shell: bash
         run: |
           python scripts/check_updater_copies.py
           python scripts/read_version.py CrossPlatform/ImageToPdf
