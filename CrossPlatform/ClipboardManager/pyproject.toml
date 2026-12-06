@@ -1,6 +1,6 @@
 [project]
 name = "clipboard-manager"
-version = "0.1.0"
+version = "0.2.0"
 description = "Windows ve macOS için hızlı, hafif ve gizlilik odaklı pano geçmişi yöneticisi"
 requires-python = ">=3.11"
 license = { text = "MIT" }

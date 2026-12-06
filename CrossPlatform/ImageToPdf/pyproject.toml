@@ -1,6 +1,6 @@
 [project]
 name = "image-to-pdf"
-version = "0.1.0"
+version = "0.2.0"
 description = "Görselleri istenen sırayla tek bir PDF dosyasında birleştiren Windows ve macOS uygulaması"
 requires-python = ">=3.11"
 license = { text = "MIT" }
