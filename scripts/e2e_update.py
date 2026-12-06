@@ -188,8 +188,20 @@ def running_windows(exe: Path) -> bool:
     return any(line.strip().lower() == str(exe).lower() for line in out.splitlines())
 
 
+def posix_pids(marker: str) -> list[int]:
+    """Komut satırında ``marker`` geçen süreçler (düz metin araması; pgrep -f desen olarak yorumlar ve yoldaki
+    parantezler eşleşmez)."""
+    out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    pids = []
+    for line in out.splitlines():
+        pid, _, command = line.strip().partition(" ")
+        if marker in command and pid.isdigit() and int(pid) != os.getpid():
+            pids.append(int(pid))
+    return pids
+
+
 def running_posix(marker: str) -> bool:
-    return subprocess.run(["pgrep", "-f", marker], capture_output=True).returncode == 0
+    return bool(posix_pids(marker))
 
 
 def stop_windows(exe: Path) -> None:
@@ -313,7 +325,8 @@ def scenario_macos(args, feed: Feed, new_version: str, work: Path) -> None:
     real = str(bundle.resolve())
     if args.resident:
         wait_until("yeni sürüm yeniden başladı", lambda: running_posix(real), 60)
-    subprocess.run(["pkill", "-f", real], capture_output=True)
+    for pid in posix_pids(real):
+        os.kill(pid, 15)
 
 
 def scenario_onefile(args, feed: Feed, new_version: str, work: Path) -> None:
