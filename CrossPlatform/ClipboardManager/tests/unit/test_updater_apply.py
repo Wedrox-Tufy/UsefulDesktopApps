@@ -83,6 +83,7 @@ def test_apply_inno_starts_detached_installer(monkeypatch, tmp_path):
     (cmd, kw), = calls
     assert cmd == u.inno_command(tmp_path / "setup.exe", False)
     assert kw["creationflags"] == u.DETACHED_PROCESS | u.CREATE_NEW_PROCESS_GROUP
+    assert kw["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
 
 
 # --- Tek dosya exe ------------------------------------------------------------------------------ #
@@ -135,10 +136,18 @@ def test_finish_onefile_update_waits_and_removes_old(tmp_path):
 def test_apply_onefile_launches_new_exe_with_pid(tmp_path, monkeypatch):
     current, new = _onefile(tmp_path / "d")
     calls = []
-    monkeypatch.setattr(u.subprocess, "Popen", lambda cmd, **kw: calls.append(cmd))
+    monkeypatch.setattr(u.subprocess, "Popen", lambda cmd, **kw: calls.append((cmd, kw)))
     u.apply_onefile(new, current, 4321)
-    assert calls == [[str(current), "--after-update", "4321"]]
+    assert [c for c, _ in calls] == [[str(current), "--after-update", "4321"]]
+    assert calls[0][1]["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
     assert current.read_bytes() == b"v2"
+
+
+def test_child_env_resets_pyinstaller_state(monkeypatch):
+    # Paketlenmiş uygulamanın başlattığı yeni sürüm/kurulum, eskinin açtığı _MEI klasörünü devralmamalı.
+    env = u.child_env({"PATH": "x", "_PYI_APPLICATION_HOME_DIR": "C:\\t\\_MEI1", "_PYI_PARENT_PROCESS_LEVEL": "1",
+                       "_MEIPASS2": "C:\\t\\_MEI1", "USEFULAPPS_UPDATE_SMOKE": "1"})
+    assert env == {"PATH": "x", "USEFULAPPS_UPDATE_SMOKE": "1", "PYINSTALLER_RESET_ENVIRONMENT": "1"}
 
 
 # --- macOS -------------------------------------------------------------------------------------- #
@@ -245,3 +254,4 @@ def test_apply_macos_app_starts_helper(tmp_path, monkeypatch):
     assert (pid, old_arg, flag) == ("77", str(old), "0")
     assert Path(new_arg).parent == Path(work) and Path(work).parent == apps
     assert kw["start_new_session"] is True
+    assert kw["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"

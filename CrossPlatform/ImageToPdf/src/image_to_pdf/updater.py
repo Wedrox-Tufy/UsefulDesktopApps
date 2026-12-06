@@ -579,10 +579,21 @@ def install_kind(executable: Path, *, onefile: bool = False, platform: str = sys
     return None
 
 
+def child_env(env: Mapping[str, str] = os.environ) -> dict[str, str]:
+    """Başlatılan kurulum/yeni sürüm için ortam: PyInstaller'ın iç değişkenleri atılır ve sıfırlama istenir.
+
+    Paketlenmiş bir uygulamanın başlattığı başka bir paketlenmiş uygulama bu değişkenleri devralırsa kendini
+    eskinin alt süreci sanar ve onun geçici (_MEI) klasörünü kullanır; eski süreç kapanamaz.
+    """
+    clean = {k: v for k, v in env.items() if not k.startswith("_PYI_") and k != "_MEIPASS2"}
+    clean["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return clean
+
+
 def _detached_flags() -> dict:
     if sys.platform == "win32":
-        return {"creationflags": DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, "close_fds": True}
-    return {"start_new_session": True, "close_fds": True}
+        return {"creationflags": DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, "close_fds": True, "env": child_env()}
+    return {"start_new_session": True, "close_fds": True, "env": child_env()}
 
 
 def inno_command(setup: Path, relaunch: bool) -> list[str]:
@@ -729,4 +740,4 @@ def apply_macos_app(app_zip: Path, app_bundle: Path, bundle_id: str, relaunch: b
         raise exc if isinstance(exc, UpdateError) else UpdateError(f"Güncelleme açılamadı: {exc}") from exc
     subprocess.Popen(["/bin/sh", "-c", macos_helper_script(), "sh", str(pid), str(app_bundle), str(new),
                       "1" if relaunch else "0", str(work)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
+                     stderr=subprocess.DEVNULL, start_new_session=True, env=child_env())
