@@ -1,5 +1,7 @@
 # Otomatik güncelleme — tasarım
 
+Durum: **onaylandı** (2026-12-06).
+
 Tarih: 2026-12-06 · Kapsam: depodaki tüm uygulamalar (ClipboardManager, ImageToPdf, ForceDelete, MouseJiggler)
 ve ileride eklenecek uygulamalar.
 
@@ -256,6 +258,16 @@ Ağ istekleri ve indirme arka plan iş parçacığında yapılır; UI'ye sonuç 
   geneli güncelleme altyapısı (`scripts/`, ortak `updater.py`) değiştiğinde çalışır; yayın yalnızca o
   uygulamanın sürümü değişince yapılır".
 - Her uygulamanın README'si: güncelleme davranışı, ayar, gizlilik ifadesinin güncellenmesi.
+- **Yeni uygulamalar için rehber (kullanıcı isteği):** Kök `README.md`'ye "Yeni bir uygulamaya otomatik
+  güncelleme ekleme" bölümü: yeni yazılan her uygulamanın bu sistemi kullanması beklenir. Adım adım
+  kontrol listesi: (1) `updater.py`'yi kopyala ve `scripts/check_updater_copies.py` listesine ekle,
+  (2) tek bir `__version__` kaynağı ve slug belirle, (3) `build.py` çıktı adlarını tablodaki desene uydur
+  (macOS için `…-macos-app.zip`), (4) Inno betiğine `/RELAUNCH` girdisini ekle (sürekli çalışan
+  uygulamalarda), (5) iş akışına `release` işini ve `paths:` girdilerini ekle, (6) uygulamaya ayar +
+  "Güncellemeleri denetle…" + "Güncelle (vX)" arayüzünü ekle, (7) README'ye güncelleme ve gizlilik
+  notunu yaz, (8) §8'deki veri uyumluluğu kuralına uy. Kökteki "Kurallar" listesine de "Yeni uygulamalar
+  otomatik güncelleme sistemini kullanır" maddesi eklenir ve bölüme bağlantı verilir. `MacOS/README.md`
+  ve CI kuralı metni de buna göre güncellenir.
 
 ### 8. Güncellemenin veriyi ve izinleri bozmaması
 
