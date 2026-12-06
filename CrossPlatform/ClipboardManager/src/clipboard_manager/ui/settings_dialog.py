@@ -142,6 +142,14 @@ class SettingsDialog(QDialog):
         self.paste_check.setChecked(s.paste_on_select)
         form.addRow("", self.paste_check)
 
+        self.update_check = QCheckBox("Güncellemeleri otomatik denetle ve kur", page)
+        self.update_check.setChecked(s.auto_update)
+        form.addRow("", self.update_check)
+        update_note = QLabel("Yalnızca GitHub'a sürüm sorgusu gönderilir; pano verisi asla gönderilmez.", page)
+        update_note.setWordWrap(True)
+        update_note.setEnabled(False)
+        form.addRow("", update_note)
+
         if paste_permission is False:
             info = QLabel("Otomatik yapıştırma için Erişilebilirlik izni gerekli.", page)
             info.setWordWrap(True)
@@ -294,6 +302,7 @@ class SettingsDialog(QDialog):
         s.theme = self.theme_combo.currentData()
         s.launch_at_login = self.login_check.isChecked()
         s.paste_on_select = self.paste_check.isChecked()
+        s.auto_update = self.update_check.isChecked()
         s.max_entries = self.max_spin.value()
         s.retention_days = int(self.retention_combo.currentData())
         s.tracking_paused = self.pause_check.isChecked()

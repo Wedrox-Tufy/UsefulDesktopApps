@@ -23,6 +23,8 @@ class TrayController(QObject):
     pauseFor = Signal(int)  # saniye
     pauseIndefinitely = Signal()
     resume = Signal()
+    checkUpdates = Signal()
+    installUpdate = Signal()
     quit = Signal()
 
     def __init__(self, os_name: str, parent: Optional[QObject] = None):
@@ -57,6 +59,9 @@ class TrayController(QObject):
         )
         self.clear_all_action = self.menu.addAction("Tümünü temizle…", lambda: self.clearHistory.emit(True))
         self.menu.addSeparator()
+        self.install_action = self.menu.addAction("Güncelle", self.installUpdate.emit)
+        self.install_action.setVisible(False)
+        self.update_action = self.menu.addAction("Güncellemeleri denetle…", self.checkUpdates.emit)
         self.menu.addAction("Ayarlar…", self.showSettings.emit)
         self.menu.addSeparator()
         self.menu.addAction("Çıkış", self.quit.emit)
@@ -93,6 +98,12 @@ class TrayController(QObject):
         self.pause_menu.menuAction().setVisible(not paused)
         self.resume_action.setVisible(paused)
         self.tray.setToolTip(f"{APP_DISPLAY_NAME} — {status}")
+
+    def set_update_available(self, version: Optional[str]) -> None:
+        """Kendiliğinden kurulamayan bir güncelleme varsa menüde "Güncelle (vX)" gösterir."""
+        self.install_action.setVisible(bool(version))
+        if version:
+            self.install_action.setText(f"Güncelle (v{version})")
 
     def notify(self, title: str, message: str, warning: bool = False) -> None:
         icon = QSystemTrayIcon.MessageIcon.Warning if warning else QSystemTrayIcon.MessageIcon.Information

@@ -10,13 +10,13 @@ import sys
 import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
-from PySide6.QtCore import QLibraryInfo, QObject, Qt, QTimer, QTranslator, Signal
-from PySide6.QtGui import QCursor, QGuiApplication
+from PySide6.QtCore import QLibraryInfo, QObject, Qt, QTimer, QTranslator, QUrl, Signal
+from PySide6.QtGui import QCursor, QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from . import APP_DISPLAY_NAME, APP_NAME, BUNDLE_ID, __version__
+from . import APP_DISPLAY_NAME, APP_NAME, BUNDLE_ID, __version__, updater
 from .core.history import HistoryService
 from .core.hotkey import Hotkey, check_hotkey, has_errors
 from .core.osinfo import current_os
@@ -48,6 +48,25 @@ log = logging.getLogger(__name__)
 LIMITS_INTERVAL_MS = 60 * 60 * 1000
 
 
+UPDATE_SLUG = "clipboard-manager"
+UPDATE_FIRST_CHECK_MS = 60_000
+UPDATE_TIMER_MS = 60 * 60 * 1000  # saatlik; 24 saat kuralını güncelleyicinin durum dosyası uygular
+UPDATE_RETRY_MS = 2000  # geçmiş penceresi açıkken kurulumu erteleme aralığı
+
+
+def install_update(kind: str, file: Path) -> None:
+    """İndirilmiş güncellemeyi kurulum türüne göre başlatır; ardından uygulama kapanmalıdır."""
+    if kind == "windows-installer":
+        updater.apply_inno(file, relaunch=True)
+    elif kind == "macos-app":
+        bundle = updater.app_bundle_of(Path(sys.executable))
+        if bundle is None:
+            raise updater.UpdateError("Uygulama paketi bulunamadı")
+        updater.apply_macos_app(file, bundle, BUNDLE_ID, True, os.getpid())
+    else:
+        raise updater.UpdateError("Bu kurulum kendini güncelleyemiyor")
+
+
 class StartupCancelled(Exception):
     """Kullanıcı açılışta uygulamayı kapatmayı seçti (ör. geçmiş anahtarına erişilemedi)."""
 
@@ -70,6 +89,7 @@ class AppController(QObject):
     # Kısayol arka ucu geri çağırmayı başka bir iş parçacığından yapabilir; sinyal, çağrıyı
     # güvenle Qt ana iş parçacığına taşır.
     hotkeyPressed = Signal()
+    updateEvent = Signal(object)  # updater.UpdateEvent; güncelleyici iş parçacığından kuyrukla gelir
 
     def __init__(
         self,
@@ -78,6 +98,8 @@ class AppController(QObject):
         key_store: Optional[KeyStore] = None,
         fallback_key_store: Optional[KeyStore] = None,
         show_tray: bool = True,
+        updater_factory: Optional[Callable[[Callable], object]] = None,
+        update_installer: Callable[[str, Path], None] = install_update,
     ):
         super().__init__()
         self.services = services
@@ -88,6 +110,12 @@ class AppController(QObject):
         self._show_tray = show_tray
         self.settings_dialog: Optional[SettingsDialog] = None
         self.hotkey_error: Optional[str] = None
+        self._updater_factory = updater_factory
+        self._update_installer = update_installer
+        self.updater = None
+        self._manual_check = False
+        self._manual_notified: Optional[str] = None
+        self._pending_update = None
 
     # ------------------------------------------------------------------ #
     # Başlatma / kapatma
@@ -152,6 +180,8 @@ class AppController(QObject):
         self.tray.pauseIndefinitely.connect(lambda: self.set_paused(True))
         self.tray.resume.connect(lambda: self.set_paused(False))
         self.tray.quit.connect(QApplication.quit)
+        self.tray.checkUpdates.connect(lambda: self.check_for_updates(manual=True))
+        self.tray.installUpdate.connect(self.open_release_page)
         self.tray.tray.messageClicked.connect(self._on_message_clicked)
         if self._show_tray:
             self.tray.show()
@@ -161,6 +191,7 @@ class AppController(QObject):
         self.hotkey_error = self.register_hotkey(self.settings.hotkey)
         self._sync_autostart()
         self._refresh_status()
+        self._init_updater()
 
         if self.hotkey_error:
             self.tray.notify("Kısayol kaydedilemedi", self.hotkey_error + "\nAyarlar için tıklayın.", warning=True)
@@ -170,6 +201,96 @@ class AppController(QObject):
                 APP_DISPLAY_NAME,
                 f"Arka planda çalışıyor. Geçmişi açmak için {self.hotkey_label()} tuşlarına basın.",
             )
+
+    # ------------------------------------------------------------------ #
+    # Otomatik güncelleme
+    # ------------------------------------------------------------------ #
+    def _init_updater(self) -> None:
+        self.update_timer = QTimer(self)
+        self.update_timer.setInterval(UPDATE_TIMER_MS)
+        self.update_timer.timeout.connect(lambda: self.check_for_updates(manual=False))
+        self.updateEvent.connect(self._on_update_event, Qt.ConnectionType.AutoConnection)
+        factory = self._updater_factory
+        if factory is None:
+            if updater.updates_disabled():
+                return
+            kind = updater.install_kind(Path(sys.executable))
+            factory = lambda on_event: updater.Updater(  # noqa: E731
+                UPDATE_SLUG, __version__, self.paths.data_dir, kind, on_event)
+        self.updater = factory(self.updateEvent.emit)
+        version = self.updater.take_notice()
+        if version:
+            self.tray.notify(APP_DISPLAY_NAME, f"{APP_DISPLAY_NAME} v{version} sürümüne güncellendi.")
+        self.update_timer.start()
+        if updater.smoke_mode():
+            QTimer.singleShot(0, lambda: self.check_for_updates(manual=True))
+        else:
+            QTimer.singleShot(UPDATE_FIRST_CHECK_MS, lambda: self.check_for_updates(manual=False))
+
+    def check_for_updates(self, manual: bool) -> None:
+        if self.updater is None:
+            if manual:
+                self.tray.notify(APP_DISPLAY_NAME, "Otomatik güncelleme yalnızca kurulu uygulamada çalışır.")
+            return
+        if not manual and not self.settings.auto_update:
+            return
+        self._manual_check = self._manual_check or manual
+        self.updater.check(manual)
+
+    def _on_update_event(self, event: "updater.UpdateEvent") -> None:
+        manual = self._manual_check
+        if event.kind in ("up_to_date", "error", "ready", "manual"):
+            self._manual_check = False
+        version = event.manifest.version if event.manifest else ""
+        if event.kind == "up_to_date" and manual:
+            self.tray.notify(APP_DISPLAY_NAME, f"{APP_DISPLAY_NAME} güncel (v{__version__}).")
+        elif event.kind == "downloading" and manual:
+            self.tray.notify(APP_DISPLAY_NAME, f"v{version} indiriliyor…")
+        elif event.kind == "error":
+            log.warning("Güncelleme denetlenemedi: %s", event.message)
+            if manual:
+                self.tray.notify(APP_DISPLAY_NAME, event.message, warning=True)
+        elif event.kind == "manual":
+            self._offer_manual_update(event.manifest)
+        elif event.kind == "ready":
+            self._pending_update = event
+            self._apply_update_when_idle()
+
+    def _offer_manual_update(self, manifest, reason: str = "") -> None:
+        self._release_url = manifest.notes_url
+        self.tray.set_update_available(manifest.version)
+        if self._manual_notified != manifest.version or reason:
+            self._manual_notified = manifest.version
+            text = reason or (f"{APP_DISPLAY_NAME} v{manifest.version} yayınlandı. "
+                              "İndirmek için menüden “Güncelle”yi seçin.")
+            self.tray.notify(APP_DISPLAY_NAME, text, warning=bool(reason))
+
+    def open_release_page(self) -> None:
+        url = getattr(self, "_release_url", "")
+        if url:
+            QDesktopServices.openUrl(QUrl(url))
+
+    def _apply_update_when_idle(self) -> None:
+        event = self._pending_update
+        if event is None:
+            return
+        if self.popup.isVisible():  # kullanıcı geçmiş penceresini kullanıyor: kapanınca kur
+            QTimer.singleShot(UPDATE_RETRY_MS, self._apply_update_when_idle)
+            return
+        self._pending_update = None
+        try:
+            self.updater.mark_installed(event.manifest.version)
+            self._update_installer(self.updater.asset_kind, event.file)
+        except (updater.UpdateError, OSError) as exc:
+            log.warning("Güncelleme kurulamadı: %s", exc)
+            self._offer_manual_update(event.manifest, f"Güncelleme kurulamadı: {exc}")
+            return
+        log.info("v%s kuruluyor; uygulama kapanıyor.", event.manifest.version)
+        self._quit_for_update()
+
+    def _quit_for_update(self) -> None:
+        self.shutdown()
+        QApplication.quit()
 
     def _load_key(self) -> tuple[bytes, str]:
         """Geçmiş varken anahtar okunamazsa yeni anahtar üretmez; kullanıcıya sorar (geçmiş silinmez)."""
@@ -222,7 +343,7 @@ class AppController(QObject):
         if getattr(self, "_shut_down", False):
             return
         self._shut_down = True
-        for timer in ("poll_timer", "limits_timer", "pause_timer"):
+        for timer in ("poll_timer", "limits_timer", "pause_timer", "update_timer"):
             if hasattr(self, timer):
                 getattr(self, timer).stop()
         try:

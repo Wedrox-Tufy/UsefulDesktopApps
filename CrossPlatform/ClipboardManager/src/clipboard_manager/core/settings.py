@@ -51,6 +51,7 @@ class Settings:
     ignore_sensitive: bool = True
     excluded_apps: list[str] = field(default_factory=list)
     max_item_kb: int = 1024
+    auto_update: bool = True
 
     @classmethod
     def defaults(cls, os_name: str) -> "Settings":
