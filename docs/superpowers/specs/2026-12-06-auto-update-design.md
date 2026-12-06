@@ -25,7 +25,8 @@ yeni bir uygulamanın eklenmesi diğerlerini etkilemez.
 
 - Eski sürümün yedeğini tutmak / geri alma düğmesi (yer değiştirme sırasındaki geçici kopya hariç).
 - Fark (delta) güncellemeleri, beta/kanal seçimi, kademeli dağıtım.
-- Authenticode / Apple Developer ID imzası (README'de "isteğe bağlı" olarak kalır).
+- Authenticode / Apple Developer ID imzası (README'de "isteğe bağlı" olarak kalır). macOS'ta bunun yerine
+  kendi ürettiğimiz **sabit, kendinden imzalı bir kod imzalama sertifikası** kullanılır (bkz. §8).
 - Kaynaktan (`python -m ...`) çalışırken güncelleme: yalnızca paketlenmiş (`sys.frozen`) uygulamalarda çalışır.
 
 ## Kesin olarak istenmeyenler (anti-hedefler)
@@ -34,7 +35,11 @@ yeni bir uygulamanın eklenmesi diğerlerini etkilemez.
 - Pano içeriği, dosya adı, ayar gibi kullanıcı verisinin ağa çıkması. İstekler yalnızca GitHub'a gider ve
   kullanıcıya ait hiçbir veri içermez (User-Agent: `UsefulDesktopApps-Updater/<app>/<version>`).
 - Kullanıcının işini bölmek: ImageToPdf'te açık bir çalışma varken ya da ForceDelete bir silme yaparken
-  yeniden başlatmak; ClipboardManager'da geçmiş penceresi açıkken yeniden başlatmak.
+  yeniden başlatmak; ClipboardManager'da geçmiş penceresi açıkken yeniden başlatmak; kullanıcının kapattığı
+  bir uygulamayı güncelleme sonrası kendiliğinden yeniden açmak.
+- Güncellemenin kullanıcı verisini ya da izinlerini bozması: ClipboardManager geçmişinin okunamaz hale
+  gelmesi, macOS Erişilebilirlik izninin düşmesi, kullanıcının kapattığı bir özelliğin (Windows ile başlat,
+  sağ tık menüsü, masaüstü/Gönder kısayolu) güncellemeyle geri açılması.
 - Bir uygulamanın yayınının başka bir uygulamanın CI'ını, etiketini ya da güncellemesini etkilemesi.
 
 ## Kısıtlar
@@ -70,7 +75,8 @@ Kullanıcı 1'i seçti.
 
 ### 1. Sürümleme ve yayın (CI)
 
-- Her uygulamanın tek sürüm kaynağı vardır:
+- Her uygulamanın tek sürüm kaynağı vardır (`pyproject.toml`'daki `version` alanı ya dinamik yapılır ya da
+  CI'da `__version__` ile eşitliği denetlenir; seçim builder'ın):
   - ClipboardManager: `src/clipboard_manager/__init__.py` `__version__`
   - ImageToPdf: `src/image_to_pdf/__init__.py` `__version__`
   - ForceDelete: `src/force_delete/__init__.py` `__version__`
@@ -149,9 +155,10 @@ Kullanıcı 1'i seçti.
     başlatır, sonra uygulama kendini kapatır.
   - Durum dosyası `<veri klasörü>/update-state.json`: son kontrol zamanı, son hata, "kuruldu, yeniden
     açılınca bildir" işareti.
-- Ağ: yalnızca `https://api.github.com` ve Release varlık indirmeleri (`github.com` →
-  `objects.githubusercontent.com` yönlendirmesi). HTTPS sertifika doğrulaması açık; proxy için sistem
-  ayarları (`urllib` varsayılanı).
+- Ağ: yalnızca `https://api.github.com` ve Release varlık indirmeleri (`github.com`'dan GitHub'ın kendi
+  depolama alanına yönlendirme). Yönlendirme hedefi ana bilgisayar listesiyle **kısıtlanmaz** (GitHub bu adı
+  değiştirebiliyor); güven, HTTPS + imza + SHA-256'ya dayanır. HTTPS sertifika doğrulaması açık; proxy için
+  sistem ayarları (`urllib` varsayılanı).
 - Hata ayıklama/test için: ortam değişkeni `USEFULAPPS_UPDATE_FEED` (API taban adresi) ve
   `USEFULAPPS_UPDATE_PUBKEY` (açık anahtar, base64) — yalnızca **ikisi birlikte** verilirse geçerli; CI'daki
   uçtan uca test bunları kullanır. Kullanıcıyla aynı yetkiyle çalışan biri zaten istediği kodu
@@ -163,25 +170,38 @@ Kullanıcı 1'i seçti.
 Kurulum türü çalışma anında belirlenir:
 
 - **Windows, Inno ile kurulmuş:** exe'nin klasöründe `unins000.exe` var → setup indirilir ve
-  `setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /RELAUNCH` ile çalıştırılır. Inno betiğine
-  `/RELAUNCH` parametresi varken (yalnız sessiz modda) uygulamayı kurulum sonunda başlatan bir `[Run]`
-  girdisi eklenir (`Check:` ile komut satırı parametresine bakan bir fonksiyon). Uygulama setup'ı başlattıktan
-  sonra kendini kapatır; Inno'nun `CloseApplications` ayarı kalan süreci kapatır. Mevcut görevler
-  (ForceDelete'in sağ tık menüsü kaydı, "Windows ile başlat") sessiz kurulumda önceki seçimlerle korunur
-  (Inno `UsePreviousTasks` varsayılanı) — bu, uçtan uca testte doğrulanmalı.
+  `setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /TASKS="" [/RELAUNCH]` ile çalıştırılır.
+  - `/TASKS=""`: güncellemede **hiçbir görev seçilmez**. Böylece Inno, kurulumda seçilmiş ama kullanıcının
+    sonradan kapattığı şeyleri (ClipboardManager "Windows ile başlat" kaydı, ForceDelete `--register`
+    sağ tık kaydı, ImageToPdf/ForceDelete masaüstü ve Gönder kısayolları) geri yazmaz; açık olanlara da
+    dokunmaz (Inno seçilmeyen görevin eski çıktısını silmez). `UsePreviousTasks` davranışına güvenilmez.
+    Görevsiz Başlat menüsü kısayolu her zamanki gibi yenilenir. Uçtan uca test hem "açık olan açık kalır"
+    hem "kapatılan kapalı kalır" durumunu doğrular.
+  - `/RELAUNCH` yalnızca sürekli çalışan uygulamalarda (ClipboardManager) verilir. Inno betiğine bu
+    parametre varken uygulamayı kurulum sonunda başlatan bir `[Run]` girdisi eklenir (`Check:` ile komut
+    satırı parametresine bakan bir fonksiyon). ImageToPdf ve ForceDelete kapanırken kurulduğu için
+    **yeniden açılmaz**.
+  - Uygulama setup'ı başlattıktan sonra kendini kapatır; Inno'nun `CloseApplications` ayarı kalan süreci
+    kapatır. Bu yüzden ImageToPdf, başka bir ImageToPdf penceresi/süreci açıksa kurulumu başlatmaz, bir
+    sonraki kapanışa erteler (çalışan kopyaları denetlemenin yolu builder'ın: ör. adlandırılmış mutex
+    sayacı ya da süreç listesi).
 - **Windows, taşınabilir zip (ClipboardManager/ImageToPdf/ForceDelete):** otomatik kurulmaz. "Güncelle (vX)"
   Release sayfasını açar.
 - **Windows, MouseJiggler tek exe:** yeni exe `MouseJiggler.exe.new` olarak indirilir → çalışan
   `MouseJiggler.exe` → `MouseJiggler.exe.old` olarak yeniden adlandırılır (Windows çalışan exe'nin
-  yeniden adlandırılmasına izin verir) → `.new` → `MouseJiggler.exe` → yeni exe başlatılır → eski süreç
-  çıkar. Yeni süreç açılışta `.old`'u silmeyi dener. Klasöre yazma izni yoksa düğmeye düşer.
+  yeniden adlandırılmasına izin verir) → `.new` → `MouseJiggler.exe` → yeni exe
+  `--after-update <PID>` ile başlatılır → eski süreç çıkar. Yeni süreç, tek örnek kilidini
+  (`Local\MouseJiggler_single_instance`) almadan **önce** verilen PID'in (PyInstaller tek dosya exe'si iki
+  süreçtir: başlatıcı + uygulama; beklenecek olan başlatıcıdır, uygulama tarafında `os.getppid()`) bitmesini
+  en fazla ~30 sn bekler; sonra `.old`'u silmeyi dener. Klasöre yazma izni yoksa düğmeye düşer.
   "Windows ile başlat" kaydı aynı yolu gösterdiği için değişmez.
 - **macOS `.app`:** `…-macos-app.zip` indirilir, `ditto -x -k` ile geçici klasöre açılır, açılan
   paketin `CFBundleIdentifier`'ı beklenenle aynı mı kontrol edilir. `.app`'in üst klasörüne yazma izni
   varsa, uygulamayla aynı birimde bir geçici klasöre taşınır ve küçük bir yardımcı kabuk betiği
   (`/bin/sh`, ayrık süreç) başlatılır: uygulamanın PID'i bitene kadar bekler → eski `.app`'i yanına
   `.old` adıyla taşır → yenisini yerine taşır → `.old`'u siler → `open` ile yeni uygulamayı açar.
-  Herhangi bir adım başarısız olursa eski `.app`'i geri koyup onu açar. Yazma izni yoksa (ör. yönetici
+  Herhangi bir adım başarısız olursa eski `.app`'i geri koyup onu açar. `open` adımı yalnızca
+  ClipboardManager için yapılır; ImageToPdf kapanırken kurulduğu için yeniden açılmaz. Yazma izni yoksa (ör. yönetici
   `/Applications`'a kurmuş ve kullanıcı yönetici değil) düğmeye düşer; düğme Release sayfasını açar.
 - **Kaynaktan çalışma (`sys.frozen` yok):** güncelleyici devre dışı.
 
@@ -219,9 +239,38 @@ Ağ istekleri ve indirme arka plan iş parçacığında yapılır; UI'ye sonuç 
 ### 7. Belgeler
 
 - Kök `README.md`: "Sürüm yayınlama" bölümü (sürümü artır → `main`'e push → CI yayınlar; etiket biçimi;
-  imza anahtarı secret'ı; Release silmenin geri alma etkisi) ve kurallara "yeni uygulama güncelleyiciyi
-  kopyalar ve yayın işini ekler" maddesi.
+  imza anahtarı ve macOS sertifikası secret'ları; Release silmenin geri alma etkisi ve §8'deki veri kuralı),
+  kurallara "yeni uygulama güncelleyiciyi kopyalar ve yayın işini ekler" maddesi. CI kuralı ("yalnızca o
+  uygulamanın klasörü değiştiğinde çalışır") şu şekilde güncellenir: "… o uygulamanın klasörü ya da depo
+  geneli güncelleme altyapısı (`scripts/`, ortak `updater.py`) değiştiğinde çalışır; yayın yalnızca o
+  uygulamanın sürümü değişince yapılır".
 - Her uygulamanın README'si: güncelleme davranışı, ayar, gizlilik ifadesinin güncellenmesi.
+
+### 8. Güncellemenin veriyi ve izinleri bozmaması
+
+- **macOS kod imzası:** Bugün `build.py` her derlemede yeni bir ad-hoc imza atıyor; macOS her derlemeyi
+  ayrı bir uygulama sayıyor. Sonuç: her güncellemeden sonra ClipboardManager'ın Erişilebilirlik izni
+  (yapıştırma) sessizce düşer ve anahtar zinciri, geçmişin şifreleme anahtarını okumak için parola sorar.
+  Çözüm: kendinden imzalı, uzun ömürlü **sabit bir kod imzalama sertifikası** (Code Signing EKU) üretilir;
+  `.p12` dosyası ve parolası GitHub secret'ı olarak saklanır (`MACOS_SIGNING_P12`,
+  `MACOS_SIGNING_P12_PASSWORD`); macOS CI işi bunu geçici bir anahtar zincirine alıp
+  `codesign --force --deep --sign "<sertifika adı>"` ile imzalar. Böylece uygulamanın kimliği
+  ("designated requirement") derlemeler arasında aynı kalır ve izinler korunur. Secret yoksa (fork, PR,
+  yerel derleme) bugünkü ad-hoc imzaya düşülür. Gatekeeper ilk kurulumda yine "sağ tık › Aç" ister
+  (Developer ID değil); bu README'de zaten anlatılıyor. Sertifikaya geçişten önceki ad-hoc sürümden ilk
+  güncellemede izin bir kez daha verilmelidir; ClipboardManager bunu algılayıp mevcut izin isteme akışını
+  gösterir.
+- **Şifreleme anahtarı güvencesi (ClipboardManager):** `load_or_create_master_key` bugün anahtarı
+  okuyamazsa sessizce yeni anahtar üretiyor; eski kayıtlar çözülemez hale geliyor. Değişiklik: veritabanında
+  kayıt varken anahtar okunamazsa yeni anahtar üretilmez; kullanıcıya "Geçmiş şifreleme anahtarına
+  erişilemedi" denir ve iki seçenek sunulur: *Tekrar dene* (anahtar zinciri iznini yeniden ister) ya da
+  *Yeni geçmiş başlat* (eski veritabanı silinmez, `history-unreadable-<tarih>.db` olarak kenara alınır).
+- **Geri alma güvenliği:** "Release'i silince herkes önceki sürüme döner" kuralı ancak önceki sürüm veriyi
+  okuyabiliyorsa işe yarar (ClipboardManager `_migrate` yeni şema sürümünde başlamayı reddediyor; ayar
+  dosyalarında da sürüm alanı var). Kural (kök README'ye yazılır): **bir sürüm, bir önceki sürümün
+  okuyamayacağı bir veri/şema değişikliği yapmaz.** Kırıcı bir değişiklik gerekiyorsa iki sürüme bölünür:
+  önce okuyabilen sürüm, sonra yazan sürüm. Bu kuralın otomatik denetimi yok; README ve PR açıklamasındaki
+  bir madde ile korunur.
 
 ## Builder'a bırakılanlar
 
