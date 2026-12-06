@@ -5,16 +5,29 @@ on:
     paths:
       - "Windows/ForceDelete/**"
       - ".github/workflows/windows-force-delete.yml"
+      - "scripts/**"
+      - "CrossPlatform/ClipboardManager/src/clipboard_manager/updater.py"
+      - "CrossPlatform/ImageToPdf/src/image_to_pdf/updater.py"
+      - "Windows/ForceDelete/src/force_delete/updater.py"
+      - "Windows/MouseJiggler/updater.py"
   pull_request:
     paths:
       - "Windows/ForceDelete/**"
       - ".github/workflows/windows-force-delete.yml"
+      - "scripts/**"
+      - "CrossPlatform/ClipboardManager/src/clipboard_manager/updater.py"
+      - "CrossPlatform/ImageToPdf/src/image_to_pdf/updater.py"
+      - "Windows/ForceDelete/src/force_delete/updater.py"
+      - "Windows/MouseJiggler/updater.py"
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
+    env:
+      # Paketlenmiş uygulamalar CI'da gerçek Release'lere bağlanıp kendini güncellemesin (e2e kendi beslemesini verir).
+      USEFULAPPS_DISABLE_UPDATE: "1"
     defaults:
       run:
         working-directory: Windows/ForceDelete
@@ -23,7 +36,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install -r requirements-dev.txt
+      - name: Updater copies and version
+        working-directory: .
+        run: |
+          python scripts/check_updater_copies.py
+          python scripts/read_version.py Windows/ForceDelete
+      - run: python -m pip install -r requirements-dev.txt -r ../../scripts/requirements.txt
 
       # Birim testleri + gerçek Windows API'leriyle entegrasyon testleri (kilitli dosya, uzun yol, izinler,
       # yeniden başlatınca silme, sağ tık kaydı) ve tkinter arayüz testleri.
@@ -52,3 +70,57 @@ jobs:
             Windows/ForceDelete/dist/*.exe
             Windows/ForceDelete/dist/*.zip
           if-no-files-found: error
+
+      # Eski sürümü kurar, yerel sahte GitHub'dan bir yama sonraki sürüme güncellenmesini izler;
+      # sağ tık menüsü kaydı açıkken korunur, kapatılmışken geri yazılmaz.
+      - name: End-to-end update test
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          mv dist dist-old
+          NEW=$(python ../../scripts/read_version.py . --bump)
+          python build.py
+          python ../../scripts/e2e_update.py --slug force-delete --app ForceDelete --old dist-old --new dist --new-version "$NEW" --registration contextmenu
+
+  # Sürüm değiştiyse (bu sürümün etiketi yoksa) imzalı update.json ile GitHub Release yayınlar.
+  # Kurulu uygulamalar bu Release'i bulup kendini günceller. Kök README › Sürüm yayınlama.
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Wedrox-Tufy/UsefulDesktopApps'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Version and tag
+        id: version
+        run: |
+          V=$(python scripts/read_version.py Windows/ForceDelete)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/force-delete-v$V" > /dev/null; then
+            echo "force-delete-v$V zaten yayınlanmış; atlanıyor."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.version.outputs.exists == 'false'
+        with:
+          pattern: ForceDelete-*
+          path: artifacts
+      - name: Signed update manifest
+        if: steps.version.outputs.exists == 'false'
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          python -m pip install -r scripts/requirements.txt
+          python scripts/make_update_manifest.py --slug force-delete --version "${{ steps.version.outputs.version }}" --dist artifacts --out release
+      - name: Publish release
+        if: steps.version.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/publish_release.py --slug force-delete --name "ForceDelete" --version "${{ steps.version.outputs.version }}" --sha "$GITHUB_SHA" --dir artifacts --dir release

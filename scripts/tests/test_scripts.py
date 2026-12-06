@@ -132,3 +132,134 @@ def test_generate_keys_writes_secrets_only_to_file(tmp_path):
     assert ExtendedKeyUsageOID.CODE_SIGNING in eku
     # var olan dosyanın üzerine yazmaz
     assert run("generate_signing_keys.py", "--out", out).returncode != 0
+
+
+# --- read_version.py ------------------------------------------------------------------------------------ #
+
+def make_app(tmp_path, version="0.1.0", pyproject="0.1.0", single_file=False):
+    app = tmp_path / "App"
+    if single_file:
+        app.mkdir(parents=True)
+        (app / "tool.py").write_text(f'"""x"""\nimport os\n\n__version__ = "{version}"\n')
+    else:
+        (app / "src" / "pkg").mkdir(parents=True)
+        (app / "src" / "pkg" / "__init__.py").write_text(f'APP_NAME = "X"\n__version__ = "{version}"\n')
+    if pyproject is not None:
+        (app / "pyproject.toml").write_text(f'[project]\nname = "x"\nversion = "{pyproject}"\n')
+    return app
+
+
+def test_read_version_package_and_single_file(tmp_path):
+    r = run("read_version.py", make_app(tmp_path / "a"))
+    assert (r.returncode, r.stdout.strip()) == (0, "0.1.0")
+    r = run("read_version.py", make_app(tmp_path / "b", "1.0.0", pyproject=None, single_file=True))
+    assert (r.returncode, r.stdout.strip()) == (0, "1.0.0")
+
+
+def test_read_version_mismatch_with_pyproject_fails(tmp_path):
+    r = run("read_version.py", make_app(tmp_path, "0.2.0", pyproject="0.1.0"))
+    assert r.returncode == 1 and "pyproject" in r.stderr
+
+
+def test_read_version_bump_sets_next_patch_everywhere(tmp_path):
+    app = make_app(tmp_path, "0.2.9", pyproject="0.2.9")
+    r = run("read_version.py", app, "--bump")
+    assert (r.returncode, r.stdout.strip()) == (0, "0.2.10")
+    assert run("read_version.py", app).stdout.strip() == "0.2.10"
+    assert 'version = "0.2.10"' in (app / "pyproject.toml").read_text()
+
+
+def test_read_version_rejects_non_numeric(tmp_path):
+    # Inno Setup'ın VersionInfoVersion'ı yalnızca sayısal sürüm kabul eder.
+    r = run("read_version.py", make_app(tmp_path, "0.2.0-beta", pyproject=None))
+    assert r.returncode == 1
+
+
+# --- e2e_update.py -------------------------------------------------------------------------------------- #
+
+sys.path.insert(0, str(SCRIPTS))
+
+
+def test_e2e_release_listing_and_routes(tmp_path):
+    import e2e_update as e
+
+    listing = e.release_listing("http://127.0.0.1:5", "image-to-pdf", "0.2.1",
+                                ["ImageToPdf-0.2.1-windows-setup.exe", "update.json", "update.json.sig"])
+    (release,) = listing
+    assert release["tag_name"] == "image-to-pdf-v0.2.1" and release["draft"] is False
+    assert release["prerelease"] is False and release["published_at"].endswith("Z")
+    urls = [a["browser_download_url"] for a in release["assets"]]
+    assert urls[0] == "http://127.0.0.1:5/dl/ImageToPdf-0.2.1-windows-setup.exe"
+    # Güncelleyicinin seçicisi bu listeyi kabul eder
+    assert updater.select_release(listing, "image-to-pdf") is release
+
+
+def test_e2e_inno_install_command():
+    import e2e_update as e
+
+    cmd = e.inno_install_command(Path("s.exe"), Path(r"C:\Temp\Gökçe Ş\App"), "autostart")
+    assert cmd == ["s.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCANCEL",
+                   r"/DIR=C:\Temp\Gökçe Ş\App", "/TASKS=autostart"]
+
+
+def test_e2e_find_asset(tmp_path):
+    import e2e_update as e
+
+    (tmp_path / "ClipboardManager-0.2.0-windows-setup.exe").write_bytes(b"x")
+    (tmp_path / "ClipboardManager-0.2.0-windows-portable.zip").write_bytes(b"x")
+    assert e.find_asset(tmp_path, "windows-installer").name == "ClipboardManager-0.2.0-windows-setup.exe"
+    with pytest.raises(SystemExit):
+        e.find_asset(tmp_path, "macos-app")
+
+
+def test_e2e_feed_serves_signed_release(tmp_path, key):
+    import e2e_update as e
+    import urllib.request
+
+    new = tmp_path / "new"
+    files = make_dist(new, "0.2.1")
+    feed = e.Feed("clipboard-manager", "0.2.1", new, tmp_path / "work", key_file=key[0])
+    try:
+        env = feed.env()
+        assert env[updater.ENV_FEED] == feed.url and env[updater.ENV_SMOKE] == "1"
+        m = updater.fetch_latest("clipboard-manager", "0.2.0", feed=feed.url, public_key=key[1])
+        assert m.version == "0.2.1" and set(m.assets) == {"windows-installer", "windows-portable", "macos-app"}
+        path = updater.download(m.assets["windows-installer"], tmp_path / "dl", user_agent="t")
+        assert path.read_bytes() == files["ClipboardManager-0.2.1-windows-setup.exe"]
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(f"{feed.url}/dl/..%2Fsecret")
+    finally:
+        feed.close()
+
+
+# --- publish_release.py --------------------------------------------------------------------------------- #
+
+def test_publish_selects_release_files(tmp_path):
+    import publish_release as p
+
+    (tmp_path / "a" / "win").mkdir(parents=True)
+    (tmp_path / "a" / "mac").mkdir(parents=True)
+    (tmp_path / "out").mkdir()
+    for name in ("ImageToPdf-0.2.0-windows-setup.exe", "ImageToPdf-0.2.0-windows-portable.zip"):
+        (tmp_path / "a" / "win" / name).write_bytes(b"x")
+    for name in ("ImageToPdf-0.2.0-macos.dmg", "ImageToPdf-0.2.0-macos-app.zip", "ImageToPdf-0.1.0-macos.dmg"):
+        (tmp_path / "a" / "mac" / name).write_bytes(b"x")
+    (tmp_path / "out" / "update.json").write_text("{}")
+    (tmp_path / "out" / "update.json.sig").write_text("s")
+    names = [f.name for f in p.release_files([tmp_path / "a", tmp_path / "out"], "0.2.0")]
+    assert names == ["ImageToPdf-0.2.0-macos-app.zip", "ImageToPdf-0.2.0-macos.dmg",
+                     "ImageToPdf-0.2.0-windows-portable.zip", "ImageToPdf-0.2.0-windows-setup.exe",
+                     "update.json", "update.json.sig"]
+    (tmp_path / "out" / "update.json.sig").unlink()
+    with pytest.raises(SystemExit):
+        p.release_files([tmp_path / "a", tmp_path / "out"], "0.2.0")
+
+
+def test_publish_release_payloads():
+    import publish_release as p
+
+    body = p.create_payload("image-to-pdf", "Image to PDF", "0.2.0", "abc123")
+    assert body == {"tag_name": "image-to-pdf-v0.2.0", "target_commitish": "abc123", "name": "Image to PDF 0.2.0",
+                    "body": body["body"], "draft": True, "make_latest": "false"}
+    assert p.upload_url("Wedrox-Tufy/UsefulDesktopApps", 42, "a b+c.exe") == \
+        "https://uploads.github.com/repos/Wedrox-Tufy/UsefulDesktopApps/releases/42/assets?name=a%20b%2Bc.exe"

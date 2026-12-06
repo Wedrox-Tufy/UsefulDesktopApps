@@ -285,6 +285,13 @@ def install_onefile(downloaded, current_exe, pid, apply=updater.apply_onefile):
     apply(sibling, current_exe, pid)
 
 
+def launcher_pid(frozen=None):
+    """Güncellemeden sonra beklenecek süreç: PyInstaller tek dosya exe'sinde exe dosyasını açık tutan
+    başlatıcıdır (uygulamanın üst süreci); kaynaktan çalışırken uygulamanın kendisi."""
+    frozen = getattr(sys, "frozen", False) if frozen is None else frozen
+    return os.getppid() if frozen else os.getpid()
+
+
 class AutoUpdate:
     """Tepsi uygulamasının güncelleme mantığı; olaylar arka plan iş parçacığından gelir."""
 
@@ -296,7 +303,7 @@ class AutoUpdate:
         self.offer = None  # elle kurulacak sürümün manifesti
         self._manual = False
         self._stop = threading.Event()
-        self._installer = installer or (lambda file: install_onefile(file, Path(sys.executable), os.getpid()))
+        self._installer = installer or (lambda file: install_onefile(file, Path(sys.executable), launcher_pid()))
         factory = updater_factory or (lambda on_event: updater.Updater(
             UPDATE_SLUG, __version__, update_data_dir(),
             updater.install_kind(Path(sys.executable), onefile=True), on_event))

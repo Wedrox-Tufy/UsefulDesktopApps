@@ -5,10 +5,20 @@ on:
     paths:
       - "CrossPlatform/ImageToPdf/**"
       - ".github/workflows/crossplatform-image-to-pdf.yml"
+      - "scripts/**"
+      - "CrossPlatform/ClipboardManager/src/clipboard_manager/updater.py"
+      - "CrossPlatform/ImageToPdf/src/image_to_pdf/updater.py"
+      - "Windows/ForceDelete/src/force_delete/updater.py"
+      - "Windows/MouseJiggler/updater.py"
   pull_request:
     paths:
       - "CrossPlatform/ImageToPdf/**"
       - ".github/workflows/crossplatform-image-to-pdf.yml"
+      - "scripts/**"
+      - "CrossPlatform/ClipboardManager/src/clipboard_manager/updater.py"
+      - "CrossPlatform/ImageToPdf/src/image_to_pdf/updater.py"
+      - "Windows/ForceDelete/src/force_delete/updater.py"
+      - "Windows/MouseJiggler/updater.py"
   workflow_dispatch:
 
 jobs:
@@ -25,7 +35,10 @@ jobs:
             os: macos-latest
             executable: dist/ImageToPdf.app/Contents/MacOS/ImageToPdf
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
+    env:
+      # Paketlenmiş uygulamalar CI'da gerçek Release'lere bağlanıp kendini güncellemesin (e2e kendi beslemesini verir).
+      USEFULAPPS_DISABLE_UPDATE: "1"
     defaults:
       run:
         working-directory: CrossPlatform/ImageToPdf
@@ -34,7 +47,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install -r requirements-dev.txt
+      - name: Updater copies and version
+        working-directory: .
+        run: |
+          python scripts/check_updater_copies.py
+          python scripts/read_version.py CrossPlatform/ImageToPdf
+      - run: python -m pip install -r requirements-dev.txt -r ../../scripts/requirements.txt
 
       # Birim + entegrasyon testleri (Qt arayüzü dahil), ekransız ve deterministik.
       # PDF'ler pypdfium2 ile render edilip piksel düzeyinde doğrulanır.
@@ -50,6 +68,13 @@ jobs:
           if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup -y --no-progress
           }
+
+      - name: Import code signing certificate (macOS)
+        if: runner.os == 'macOS'
+        env:
+          MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          MACOS_SIGNING_P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+        run: bash ../../scripts/ci/import_macos_cert.sh
 
       - name: Build packages
         run: python build.py
@@ -68,3 +93,57 @@ jobs:
             CrossPlatform/ImageToPdf/dist/*.zip
             CrossPlatform/ImageToPdf/dist/*.dmg
           if-no-files-found: error
+
+      # Eski sürümü kurar, yerel sahte GitHub'dan bir yama sonraki sürüme güncellenmesini izler
+      # (pencere hazır olunca kapanır, güncelleme kapanışta kurulur, uygulama yeniden açılmaz).
+      - name: End-to-end update test
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          mv dist dist-old
+          NEW=$(python ../../scripts/read_version.py . --bump)
+          python build.py
+          python ../../scripts/e2e_update.py --slug image-to-pdf --app ImageToPdf --old dist-old --new dist --new-version "$NEW"
+
+  # Sürüm değiştiyse (bu sürümün etiketi yoksa) imzalı update.json ile GitHub Release yayınlar.
+  # Kurulu uygulamalar bu Release'i bulup kendini günceller. Kök README › Sürüm yayınlama.
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Wedrox-Tufy/UsefulDesktopApps'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Version and tag
+        id: version
+        run: |
+          V=$(python scripts/read_version.py CrossPlatform/ImageToPdf)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/image-to-pdf-v$V" > /dev/null; then
+            echo "image-to-pdf-v$V zaten yayınlanmış; atlanıyor."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.version.outputs.exists == 'false'
+        with:
+          pattern: ImageToPdf-*
+          path: artifacts
+      - name: Signed update manifest
+        if: steps.version.outputs.exists == 'false'
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          python -m pip install -r scripts/requirements.txt
+          python scripts/make_update_manifest.py --slug image-to-pdf --version "${{ steps.version.outputs.version }}" --dist artifacts --out release
+      - name: Publish release
+        if: steps.version.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/publish_release.py --slug image-to-pdf --name "Image to PDF" --version "${{ steps.version.outputs.version }}" --sha "$GITHUB_SHA" --dir artifacts --dir release

@@ -273,6 +273,11 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(calls, [(sibling, exe, 77)])
             self.assertEqual(sibling.read_bytes(), b"v2")
 
+    def test_launcher_pid_is_bootloader_when_frozen(self):
+        # PyInstaller tek dosya exe'si iki süreçtir; exe dosyasını tutan başlatıcı (üst süreç) beklenmeli.
+        self.assertEqual(jiggler.launcher_pid(frozen=False), os.getpid())
+        self.assertEqual(jiggler.launcher_pid(frozen=True), os.getppid())
+
     def test_create_returns_none_when_not_frozen(self):
         self.assertIsNone(jiggler.AutoUpdate.create(dict(jiggler.DEFAULT_SETTINGS), print, print, print))
 

@@ -5,15 +5,27 @@ on:
     paths:
       - "Windows/MouseJiggler/**"
       - ".github/workflows/windows-mouse-jiggler.yml"
+      - "scripts/**"
+      - "CrossPlatform/ClipboardManager/src/clipboard_manager/updater.py"
+      - "CrossPlatform/ImageToPdf/src/image_to_pdf/updater.py"
+      - "Windows/ForceDelete/src/force_delete/updater.py"
   pull_request:
     paths:
       - "Windows/MouseJiggler/**"
       - ".github/workflows/windows-mouse-jiggler.yml"
+      - "scripts/**"
+      - "CrossPlatform/ClipboardManager/src/clipboard_manager/updater.py"
+      - "CrossPlatform/ImageToPdf/src/image_to_pdf/updater.py"
+      - "Windows/ForceDelete/src/force_delete/updater.py"
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      # Paketlenmiş uygulamalar CI'da gerçek Release'lere bağlanıp kendini güncellemesin (e2e kendi beslemesini verir).
+      USEFULAPPS_DISABLE_UPDATE: "1"
     defaults:
       run:
         working-directory: Windows/MouseJiggler
@@ -22,10 +34,72 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install -r requirements.txt pyinstaller
+      - name: Updater copies and version
+        working-directory: .
+        run: |
+          python scripts/check_updater_copies.py
+          python scripts/read_version.py Windows/MouseJiggler
+      - run: python -m pip install -r requirements.txt -r ../../scripts/requirements.txt pyinstaller
       - run: python -m unittest -v
-      - run: python -m PyInstaller --onefile --noconsole --name MouseJiggler --clean jiggler.py
+      - name: Build
+        shell: cmd
+        run: build.bat
       - uses: actions/upload-artifact@v4
         with:
           name: MouseJiggler
-          path: Windows/MouseJiggler/dist/MouseJiggler.exe
+          path: Windows/MouseJiggler/dist/MouseJiggler-*-windows.exe
+          if-no-files-found: error
+
+      # Eski exe'yi boşluklu/Türkçe karakterli bir klasöre kopyalar, yerel sahte GitHub'dan bir yama sonraki
+      # sürüme kendini güncellemesini izler (exe takası, --after-update ile yeniden başlama, .old temizliği).
+      - name: End-to-end update test
+        shell: bash
+        timeout-minutes: 20
+        run: |
+          mv dist dist-old
+          NEW=$(python ../../scripts/read_version.py . --bump)
+          cmd //c build.bat
+          python ../../scripts/e2e_update.py --slug mouse-jiggler --app MouseJiggler --old dist-old --new dist --new-version "$NEW" --onefile --resident
+
+  # Sürüm değiştiyse (bu sürümün etiketi yoksa) imzalı update.json ile GitHub Release yayınlar.
+  # Kurulu uygulamalar bu Release'i bulup kendini günceller. Kök README › Sürüm yayınlama.
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Wedrox-Tufy/UsefulDesktopApps'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Version and tag
+        id: version
+        run: |
+          V=$(python scripts/read_version.py Windows/MouseJiggler)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/mouse-jiggler-v$V" > /dev/null; then
+            echo "mouse-jiggler-v$V zaten yayınlanmış; atlanıyor."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.version.outputs.exists == 'false'
+        with:
+          name: MouseJiggler
+          path: artifacts
+      - name: Signed update manifest
+        if: steps.version.outputs.exists == 'false'
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          python -m pip install -r scripts/requirements.txt
+          python scripts/make_update_manifest.py --slug mouse-jiggler --version "${{ steps.version.outputs.version }}" --dist artifacts --out release
+      - name: Publish release
+        if: steps.version.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/publish_release.py --slug mouse-jiggler --name "Mouse Jiggler" --version "${{ steps.version.outputs.version }}" --sha "$GITHUB_SHA" --dir artifacts --dir release

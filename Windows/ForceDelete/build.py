@@ -68,7 +68,15 @@ def pyinstaller() -> None:
          "--workpath", BUILD / "pyinstaller", ROOT / f"{APP_NAME}.spec"])
 
 
+def write_version(folder: Path) -> Path:
+    """Paketin içine sürüm dosyası yazar (uçtan uca güncelleme testi kurulu sürümü buradan okur)."""
+    path = Path(folder) / "version.txt"
+    path.write_text(__version__, "utf-8")
+    return path
+
+
 def package() -> list[Path]:
+    write_version(DIST / APP_NAME)
     outputs = [Path(shutil.make_archive(str(DIST / f"{APP_NAME}-{__version__}-windows-portable"), "zip", DIST,
                                         APP_NAME))]
     iscc = shutil.which("iscc") or next(
