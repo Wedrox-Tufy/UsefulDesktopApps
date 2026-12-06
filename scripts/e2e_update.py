@@ -309,9 +309,11 @@ def scenario_macos(args, feed: Feed, new_version: str, work: Path) -> None:
     launch([str(bundle / "Contents" / "MacOS" / args.app)], app_env(args, feed, work / "veri"))
     wait_until(f"kurulu sürüm {new_version}", lambda: read_text(version_file) == new_version, args.timeout)
     assert sorted(p.name for p in apps.iterdir()) == [bundle.name], list(apps.iterdir())
+    # "open" uygulamayı gerçek yolundan başlatır (/var → /private/var); süreç arama gerçek yolla yapılır.
+    real = str(bundle.resolve())
     if args.resident:
-        wait_until("yeni sürüm yeniden başladı", lambda: running_posix(str(bundle)), 60)
-    subprocess.run(["pkill", "-f", str(bundle)], capture_output=True)
+        wait_until("yeni sürüm yeniden başladı", lambda: running_posix(real), 60)
+    subprocess.run(["pkill", "-f", real], capture_output=True)
 
 
 def scenario_onefile(args, feed: Feed, new_version: str, work: Path) -> None:
