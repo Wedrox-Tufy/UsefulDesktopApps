@@ -28,7 +28,8 @@ sorunun nedenini bulur, sonra o soruna uygun en hafif çözümü uygular:
   program yanlışlıkla kapatılmaz.
 - **Bağlantılar izlenmez:** Sembolik bağlantı ya da junction içeren bir klasör silinirken bağlantının
   gösterdiği yerdeki dosyalara dokunulmaz, yalnızca bağlantının kendisi silinir.
-- Handle kapatma, çekirdek sürücüsü ya da internet bağlantısı **yoktur**.
+- Handle kapatma ya da çekirdek sürücüsü **yoktur**. İnternete yalnızca güncelleme denetimi için bağlanır
+  (bkz. [Güncellemeler](#güncellemeler)); dosya adları ya da yolları hiçbir zaman gönderilmez.
 
 ## Kullanım
 
@@ -43,8 +44,8 @@ Birden çok öğe seçip sağ tıklayınca hepsi aynı pencerede toplanır. Uygu
 
 ## Kurulum
 
-GitHub Actions her değişiklikte paketleri üretir: Actions sayfasında **Windows - ForceDelete** iş akışını açıp
-*Artifacts* bölümünden `ForceDelete-Windows`'u indir.
+Paketleri [Releases](https://github.com/Wedrox-Tufy/UsefulDesktopApps/releases) sayfasından indir (`force-delete-v…` etiketli en son sürüm).
+Kurduktan sonra yeni sürümler kendiliğinden gelir.
 
 - `ForceDelete-<sürüm>-windows-setup.exe`: Yönetici izni istemeyen, kullanıcıya özel kurulum
   (`%LOCALAPPDATA%\Programs\ForceDelete`). Sağ tık menüsü kurulumda eklenir, kaldırınca silinir.
@@ -56,6 +57,16 @@ Sağ tık kaydı yalnızca senin kullanıcı hesabına (`HKCU\Software\Classes`)
 > PyInstaller ile üretilen `.exe` dosyaları imzasız olduğu için Windows SmartScreen ilk açılışta uyarı
 > gösterebilir (*Ek bilgi › Yine de çalıştır*). Bazı antivirüsler de bu tür paketleri yanlışlıkla şüpheli
 > bulabilir.
+
+## Güncellemeler
+
+- Pencere açılınca (son denetimden 24 saat geçtiyse) GitHub'daki son sürüm arka planda denetlenip indirilir.
+  Hazır olunca alt satırda *Kapatınca vX kurulacak* yazar; güncelleme pencereyi kapatınca kurulur (bir silme
+  sürüyorsa beklenir). Sağ tık menüsü kaydı olduğu gibi kalır: açıksa açık, kapattıysan kapalı.
+- Alt satırdaki **Güncellemeleri denetle** ile elle denetlenir, **Otomatik** kutusuyla kapatılır
+  (`%APPDATA%\ForceDelete\settings.json`).
+- Komut satırı modları (`--cli`, `--register`, `--unregister`) hiçbir zaman ağa bağlanmaz.
+- Taşınabilir zip'ten çalışırken kendiliğinden kurulmaz; alt satırdaki **Güncelle (vX)** Releases sayfasını açar.
 
 ## Komut satırı
 

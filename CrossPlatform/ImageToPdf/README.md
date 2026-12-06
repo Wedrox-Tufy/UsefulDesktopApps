@@ -44,8 +44,8 @@ Küçük resimlere sağ tıklayınca aynı komutlar ve *Dosyayı klasörde göst
 
 ## Kurulum (son kullanıcı)
 
-GitHub Actions her değişiklikte paketleri üretir: Actions sayfasında **CrossPlatform - ImageToPdf** iş akışını
-açıp *Artifacts* bölümünden indir.
+Paketleri [Releases](https://github.com/Wedrox-Tufy/UsefulDesktopApps/releases) sayfasından indir (`image-to-pdf-v…` etiketli en son sürüm).
+Kurduktan sonra yeni sürümler kendiliğinden gelir (bkz. [Güncellemeler](#güncellemeler)).
 
 ### Windows
 - `ImageToPdf-<sürüm>-windows-setup.exe`: Yönetici izni istemeyen, kullanıcıya özel kurulum
@@ -60,6 +60,17 @@ açıp *Artifacts* bölümünden indir.
   (ya da *Sistem Ayarları › Gizlilik ve Güvenlik › Yine de Aç*).
 - Finder'da görselleri seçip *sağ tık › Birlikte Aç › Image to PDF* diyebilir ya da Dock simgesine
   bırakabilirsin. Özel bir izin gerekmez.
+
+## Güncellemeler
+
+- Uygulama açılışta (son denetimden 24 saat geçtiyse) GitHub'daki son sürümü arka planda denetler ve indirir.
+  Hazır olunca durum çubuğunda *Kapatınca vX kurulacak* yazar; güncelleme sen uygulamayı kapatınca kurulur,
+  çalışmanın ortasında hiçbir şey kesilmez. *Yardım › Şimdi güncelle* hemen kapatıp kurar.
+- *Yardım › Güncellemeleri otomatik denetle* ile kapatılabilir; *Yardım › Güncellemeleri denetle…* her zaman
+  çalışır. Başka bir ImageToPdf penceresi açıksa kurulum son pencere kapanınca yapılır.
+- **Gizlilik:** İnternete yalnızca bu sürüm denetimi için bağlanır (istekte uygulama adı ve sürümü dışında
+  bilgi yoktur). Görsellerin ve PDF'lerin hiçbiri internete gönderilmez.
+- Taşınabilir zip'ten çalışırken kendiliğinden kurulmaz; *Yardım › Güncelle (vX)* Releases sayfasını açar.
 
 ## Komut satırı
 

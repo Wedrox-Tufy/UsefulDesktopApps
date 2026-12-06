@@ -58,6 +58,7 @@ CrossPlatform/ClipboardManager/
 ├── docs/                      mimari belgesi, ekran görüntüsü
 ├── src/clipboard_manager/
 │   ├── app.py                 AppController + main()
+│   ├── updater.py             otomatik güncelleme (depodaki tüm uygulamalarda birebir aynı kopya)
 │   ├── core/                  models, history, search, hotkey, settings, privacy, paths, osinfo
 │   ├── storage/               crypto, sqlite_repository
 │   ├── services/              monitor, paste
@@ -104,7 +105,33 @@ kapalıysa içerik yalnızca panoda kalır.
 - `history.db` (SQLite, WAL): `kind, digest(HMAC), payload(AES-GCM), meta(AES-GCM), size, pinned, copy_count,
   created_at, last_used_at`. Şema sürümü `PRAGMA user_version` ile yönetilir; geçişler `_MIGRATIONS` sözlüğüne
   eklenir. Çözülemeyen satırlar (anahtar kaybı) güvenle atılır.
-- Ana anahtar: işletim sistemi anahtar deposu (`keyring`), olmazsa `history.key` (0600).
+- Ana anahtar: işletim sistemi anahtar deposu (`keyring`), olmazsa `history.key` (0600). Veritabanında kayıt
+  varken anahtar okunamazsa yeni anahtar üretilmez: kullanıcıya *Tekrar dene* / *Yeni geçmiş başlat* sorulur;
+  ikincisinde eski veritabanı `history-unreadable-<tarih>.db` olarak kenara alınır, silinmez.
+- **Geri alma kuralı:** Bir sürüm, bir önceki sürümün okuyamayacağı bir şema/ayar değişikliği yapmaz (Release
+  silinince uygulamalar önceki sürüme döner). Kırıcı değişiklik iki sürüme bölünür.
+
+## 6a. Otomatik güncelleme (`updater.py`)
+
+Yalnızca standart kütüphaneyle yazılmış, depodaki dört uygulamada birebir aynı olan modül
+(`scripts/check_updater_copies.py` denetler; ayrıntılar kök README › Otomatik güncelleme).
+
+- **Bulma:** `GET api.github.com/repos/<depo>/releases?per_page=100` → yalnızca `clipboard-manager-v*` etiketli,
+  taslak/ön sürüm olmayan en yeni Release. İstekte `User-Agent: UsefulDesktopApps-Updater/<slug>/<sürüm>`
+  dışında bilgi yoktur.
+- **Doğrulama:** `update.json`'un Ed25519 imzası koda gömülü açık anahtarla (saf Python, RFC 8032) doğrulanır;
+  manifestteki uygulama/sürüm etiketle aynı olmalı, dosya adları güvenli olmalı ve Release varlıklarıyla
+  eşleşmeli. İndirme `.part` dosyasına yapılır; boyut ve SHA-256 tutmazsa silinir.
+- **Karar:** Sürüm çalışan sürümden **farklıysa** (daha yeni olması gerekmez; Release silinince geri dönülür)
+  kurulum türüne göre `windows-installer` (Inno `/VERYSILENT … /TASKS= /RELAUNCH`) ya da `macos-app`
+  (`ditto` + ayrık `/bin/sh` yardımcısı `.app`'i takas edip `open` ile açar). Taşınabilir kurulumda ya da
+  yazma izni yoksa yalnızca "Güncelle (vX)" sunulur.
+- **Zamanlama:** `AppController` açılıştan 60 sn sonra ve saatte bir `check()` çağırır; güncelleyici son
+  denetimden 24 saat (hatadan sonra 6 saat) geçmediyse ağa çıkmaz. Hazır güncelleme geçmiş penceresi
+  kapalıyken uygulanır. `Settings.auto_update` kapalıysa yalnızca elle denetim çalışır.
+- **Test beslemesi:** `USEFULAPPS_UPDATE_FEED` + `USEFULAPPS_UPDATE_PUBKEY` (ikisi birlikte) yerel bir
+  sunucuya yönlendirir; `USEFULAPPS_UPDATE_SMOKE=1` hemen denetler; `USEFULAPPS_DISABLE_UPDATE=1` kapatır.
+  Paketlenmemiş (kaynaktan) çalışmada güncelleyici hiç oluşturulmaz.
 
 ## 7. Genişletme rehberi: görsel / dosya desteği
 

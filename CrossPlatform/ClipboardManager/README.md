@@ -1,7 +1,8 @@
 # Clipboard Manager (Windows + macOS)
 
 Kopyaladığın metinleri arka planda saklayan, tek kısayolla açılan, hızlı ve gizlilik odaklı bir pano geçmişi
-yöneticisi. Windows'ta sistem tepsisinde, macOS'ta menü çubuğunda yaşar; internet, hesap veya sunucu gerektirmez.
+yöneticisi. Windows'ta sistem tepsisinde, macOS'ta menü çubuğunda yaşar; hesap veya sunucu gerektirmez. İnternete
+yalnızca yeni sürüm olup olmadığını denetlemek için bağlanır (kapatılabilir); pano içeriği asla gönderilmez.
 
 ![Geçmiş penceresi](docs/popup.png)
 
@@ -20,7 +21,9 @@ yöneticisi. Windows'ta sistem tepsisinde, macOS'ta menü çubuğunda yaşar; in
 - **Ayarlar:** Kısayol, en fazla kayıt sayısı, saklama süresi, oturum açılışında başlatma, açık/koyu/sistem teması,
   geçmişi temizleme, takibi duraklatma, hariç tutulan uygulamalar.
 - **Gizlilik:** Şifre yöneticilerinin ve işletim sisteminin "gizli" olarak işaretlediği içerikler kaydedilmez;
-  içerikler diskte AES-256-GCM ile şifrelenir; hiçbir veri dışarı gönderilmez.
+  içerikler diskte AES-256-GCM ile şifrelenir; pano içeriği hiçbir zaman dışarı gönderilmez.
+- **Otomatik güncelleme:** Yeni sürümler arka planda indirilip geçmiş penceresi kapalıyken kurulur; uygulama
+  kendiliğinden yeniden açılır. Ayarlar'dan kapatılabilir.
 
 ## Kısayollar
 
@@ -52,8 +55,8 @@ işletim sistemi bunu bildirir; uygulama önceki kısayolu korur ve kullanıcıy
 
 ## Kurulum (son kullanıcı)
 
-GitHub Actions her değişiklikte paketleri üretir: Actions sayfasında **CrossPlatform - ClipboardManager**
-iş akışını açıp *Artifacts* bölümünden indir.
+Paketleri [Releases](https://github.com/Wedrox-Tufy/UsefulDesktopApps/releases) sayfasından indir (`clipboard-manager-v…` etiketli en son sürüm).
+Kurduktan sonra yeni sürümler kendiliğinden gelir (bkz. [Güncellemeler](#güncellemeler)).
 
 ### Windows
 - `ClipboardManager-<sürüm>-windows-setup.exe`: Yönetici izni istemeyen, kullanıcıya özel kurulum
@@ -73,11 +76,23 @@ Uygulama tepside görünmüyorsa saatin yanındaki `^` okuna tıkla. Tepsi simge
   Genel kısayol ve pano takibi için izin **gerekmez**.
 - Uygulama Dock'ta görünmez; menü çubuğundaki pano simgesinden yönetilir.
 
+## Güncellemeler
+
+- Uygulama açıldıktan 1 dakika sonra ve sonra günde bir kez GitHub'daki son sürümü denetler. Yeni sürüm varsa
+  arka planda indirir, imzasını ve SHA-256 özetini doğrular; geçmiş penceresi kapalıyken kurar ve kendini
+  yeniden açar. Geçmiş, ayarlar ve "Windows ile başlat" seçimi korunur.
+- *Ayarlar › Güncellemeleri otomatik denetle ve kur* ile kapatılabilir; tepsi/menü çubuğu menüsündeki
+  **Güncellemeleri denetle…** her zaman çalışır.
+- Taşınabilir zip'ten çalışırken ya da uygulama klasörüne yazma izni yoksa kendiliğinden kurulmaz; menüde
+  **Güncelle (vX)** görünür ve Releases sayfasını açar.
+- macOS'ta güncelleme `.app`'i yenisiyle değiştirir; uygulama hep aynı sertifikayla imzalandığı için
+  Erişilebilirlik izni ve Anahtar Zinciri erişimi korunur.
+
 ## Gizlilik ve güvenlik
 
 | Konu | Nasıl ele alınıyor |
 |---|---|
-| Ağ | Uygulama hiçbir ağ bağlantısı açmaz; telemetri yoktur. |
+| Ağ | Yalnızca güncelleme kontrolü için GitHub'a bağlanır (günde en fazla bir kez; istekte uygulama adı ve sürümü dışında bilgi yoktur). Ayarlar'dan kapatılabilir. Pano verisi asla gönderilmez; telemetri yoktur. |
 | Diskte saklama | İçerik ve kaynak uygulama bilgisi AES-256-GCM ile şifrelenir. Anahtar Windows Credential Manager'da / macOS Anahtar Zinciri'nde tutulur. Anahtar deposuna erişilemezse anahtar yalnızca kullanıcının okuyabildiği bir dosyaya yazılır (günlüğe not düşülür). |
 | Tekilleştirme | Aynı içeriği tanımak için anahtarlı HMAC kullanılır; düz özet tutulmaz. |
 | Silme | SQLite `secure_delete` açıktır; toplu temizleme sonrası veritabanı ayrıca sıkıştırılır (`VACUUM`). |

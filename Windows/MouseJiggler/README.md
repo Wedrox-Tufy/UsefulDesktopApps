@@ -6,6 +6,7 @@ Sistem tepsisinde (saatin yanında) çalışan küçük bir uygulama:
 - **Ekranın kapanmasını** ve bilgisayarın uyumasını engeller (menüden kapatılabilir).
 - Sen fareyi/klavyeyi kullanırken hiçbir şey yapmaz.
 - Ayarları hatırlar (`%APPDATA%\MouseJiggler\settings.json`). İstersen Windows açılınca kendiliğinden başlar.
+- Kendini günceller: yeni sürüm çıkınca indirip exe'yi değiştirir ve yeniden başlar (menüden kapatılabilir).
 
 ## Tepsi menüsü
 
@@ -15,6 +16,9 @@ Sistem tepsisinde (saatin yanında) çalışan küçük bir uygulama:
 | **Boşta kalınca oynat** | 30 sn / 1 dk / 2 dk / 5 dk |
 | **Ekranı açık tut** | Ekran ve uyku zamanlayıcısını devre dışı bırakır |
 | **Windows ile başlat** | Oturum açınca otomatik başlar |
+| **Güncelle (vX)** | Yalnızca kendiliğinden kurulamayan bir yeni sürüm varsa görünür; Releases sayfasını açar |
+| **Güncellemeleri denetle…** | Şimdi denetler; sonuç bildirim olarak görünür |
+| **Güncellemeleri otomatik denetle** | Açıkken açılıştan 1 dk sonra ve günde bir kez denetler, yeni sürümü kurup yeniden başlar |
 | **Çıkış** | Uygulamayı kapatır, ekran ayarlarını normale döndürür |
 
 ## Çalıştırma (Python ile)
@@ -34,14 +38,20 @@ pythonw jiggler.py
 build.bat
 ```
 
-Çıktı `dist\MouseJiggler.exe` olur. Python kurulu olmayan bilgisayarlarda da çalışır.
+Çıktı `dist\MouseJiggler.exe` (ve yayın için `dist\MouseJiggler-<sürüm>-windows.exe`) olur. Python kurulu
+olmayan bilgisayarlarda da çalışır.
 
-Her push'ta GitHub Actions (`.github/workflows/windows-mouse-jiggler.yml`) testleri Windows'ta çalıştırır ve
-`MouseJiggler.exe` dosyasını Actions sayfasından indirilebilir "artifact" olarak üretir.
+Hazır exe'yi [Releases](https://github.com/Wedrox-Tufy/UsefulDesktopApps/releases) sayfasından (`mouse-jiggler-v…` etiketli en son sürüm) indirip istediğin bir
+klasöre `MouseJiggler.exe` adıyla koyabilirsin. Her push'ta GitHub Actions
+(`.github/workflows/windows-mouse-jiggler.yml`) testleri ve uçtan uca güncelleme testini Windows'ta çalıştırır;
+sürüm (`jiggler.py` › `__version__`) değişince yeni Release yayınlanır.
 
 ## Bilinmesi gerekenler
 
 - Bilgisayar **kilitliyse** (Win+L) fare hareketi gönderilemez.
+- İnternete yalnızca güncelleme denetimi için GitHub'a bağlanır (istekte uygulama adı ve sürümü dışında bilgi
+  yoktur); *Güncellemeleri otomatik denetle* kapatılınca kendiliğinden hiç bağlanmaz.
+- Güncelleme exe'nin bulunduğu klasöre yazabilmelidir; yazamıyorsa menüde *Güncelle (vX)* çıkar.
 - PyInstaller ile üretilen `.exe` dosyalarını bazı antivirüsler (yanlışlıkla) şüpheli bulabilir.
 - Şirket bilgisayarında kullanmadan önce IT politikalarına göz at.
 
