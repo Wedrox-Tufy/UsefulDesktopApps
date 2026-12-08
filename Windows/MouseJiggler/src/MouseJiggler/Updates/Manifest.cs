@@ -88,7 +88,7 @@ public static partial class ManifestReader
         byte[] signature;
         try
         {
-            signature = Convert.FromBase64String(Encoding.ASCII.GetString(signatureBase64).Trim());
+            signature = UpdateFeed.StrictBase64(Encoding.ASCII.GetString(signatureBase64).Trim());
         }
         catch (FormatException e)
         {
@@ -111,9 +111,10 @@ public static partial class ManifestReader
         using (doc)
         {
             var data = doc.RootElement;
-            if (data.ValueKind != JsonValueKind.Object
-                || !data.TryGetProperty("schema", out var schema) || schema.ValueKind != JsonValueKind.Number
-                || !schema.TryGetInt32(out var schemaVersion) || schemaVersion != 1)
+            // Python: data.get("schema") != 1 → 1, 1.0 ve true kabul edilir.
+            if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty("schema", out var schema)
+                || !(schema.ValueKind == JsonValueKind.True
+                     || (schema.ValueKind == JsonValueKind.Number && schema.GetDouble() == 1)))
             {
                 throw new UpdateException("Desteklenmeyen güncelleme biçimi");
             }

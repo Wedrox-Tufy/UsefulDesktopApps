@@ -32,7 +32,7 @@ public static class UpdateFeed
         }
         try
         {
-            var raw = Convert.FromBase64String(key);
+            var raw = StrictBase64(key);
             return raw.Length == 32 ? (feed.TrimEnd('/'), raw) : null;
         }
         catch (FormatException)
@@ -53,41 +53,70 @@ public static class UpdateFeed
 
     public static string UserAgent(string slug, string version) => $"UsefulDesktopApps-Updater/{slug}/{version}";
 
-    private static HttpClient CreateClient(string agent, TimeSpan timeout)
+    /// <summary>
+    /// Python'daki <c>b64decode(..., validate=True)</c> gibi: içinde boşluk/satır sonu olan metni reddeder
+    /// (<see cref="Convert.FromBase64String"/> bunları sessizce atlar).
+    /// </summary>
+    public static byte[] StrictBase64(string text)
     {
-        var client = new HttpClient { Timeout = timeout };
+        if (text.Any(char.IsWhiteSpace))
+        {
+            throw new FormatException("base64 içinde boşluk var");
+        }
+        return Convert.FromBase64String(text);
+    }
+
+    /// <summary>
+    /// Zaman aşımı istek başına iptal belirteciyle uygulanır: <see cref="HttpClient.Timeout"/> yanıt başlıkları gelince
+    /// sayılmayı bırakır ve takılan bir gövde okuması denetimi sonsuza dek bekletirdi.
+    /// </summary>
+    private static HttpClient CreateClient(string agent)
+    {
+        var client = new HttpClient { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
         // "Ad/slug/sürüm" biçimi .NET'in katı ürün belirteci kuralına uymaz; Python'daki gibi olduğu gibi gönderilir.
         client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", agent);
         return client;
     }
 
-    private static async Task<byte[]> ReadSmallAsync(HttpClient client, string url, string accept)
+    /// <summary>Küçük bir yanıtı (en çok 4 MB) okur; isteğin tamamı <paramref name="timeout"/> içinde bitmeli.</summary>
+    private static async Task<byte[]> ReadSmallAsync(HttpClient client, string url, string accept, TimeSpan timeout)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-        var buffer = new MemoryStream();
-        var chunk = new byte[64 * 1024];
-        int read;
-        while ((read = await stream.ReadAsync(chunk).ConfigureAwait(false)) > 0)
+        using var cts = new CancellationTokenSource(timeout);
+        try
         {
-            buffer.Write(chunk, 0, read);
-            if (buffer.Length > MaxMetadata)
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token)
+                .ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            await using var stream = await response.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
+            var buffer = new MemoryStream();
+            var chunk = new byte[64 * 1024];
+            int read;
+            while ((read = await stream.ReadAsync(chunk, cts.Token).ConfigureAwait(false)) > 0)
             {
-                throw new UpdateException("Beklenmeyen büyüklükte yanıt");
+                buffer.Write(chunk, 0, read);
+                if (buffer.Length > MaxMetadata)
+                {
+                    throw new UpdateException("Beklenmeyen büyüklükte yanıt");
+                }
             }
+            return buffer.ToArray();
         }
-        return buffer.ToArray();
+        catch (OperationCanceledException e) when (cts.IsCancellationRequested)
+        {
+            throw new TimeoutException("Güncelleme sunucusu zamanında yanıt vermedi", e);
+        }
     }
 
     /// <summary>Uygulamanın en son yayınlanan sürümünün doğrulanmış manifesti; Release yoksa <c>null</c>.</summary>
-    public static Manifest? FetchLatest(string slug, string currentVersion, string feed, byte[] publicKey)
+    public static Manifest? FetchLatest(string slug, string currentVersion, string feed, byte[] publicKey,
+        TimeSpan? timeout = null)
     {
-        using var client = CreateClient(UserAgent(slug, currentVersion), Timeout);
+        var limit = timeout ?? Timeout;
+        using var client = CreateClient(UserAgent(slug, currentVersion));
         var url = $"{feed.TrimEnd('/')}/repos/{Repo}/releases?per_page=100";
-        var listing = ReadSmallAsync(client, url, "application/vnd.github+json").GetAwaiter().GetResult();
+        var listing = ReadSmallAsync(client, url, "application/vnd.github+json", limit).GetAwaiter().GetResult();
         JsonDocument doc;
         try
         {
@@ -114,34 +143,53 @@ public static class UpdateFeed
             {
                 throw new UpdateException("Sürümde güncelleme bilgisi yok");
             }
-            var raw = ReadSmallAsync(client, manifestUrl, "application/octet-stream").GetAwaiter().GetResult();
-            var signature = ReadSmallAsync(client, signatureUrl, "application/octet-stream").GetAwaiter().GetResult();
+            var raw = ReadSmallAsync(client, manifestUrl, "application/octet-stream", limit).GetAwaiter().GetResult();
+            var signature = ReadSmallAsync(client, signatureUrl, "application/octet-stream", limit).GetAwaiter().GetResult();
             var tag = release.Value.GetProperty("tag_name").GetString()!;
             return ManifestReader.Parse(raw, signature, slug, ManifestReader.TagVersion(tag, slug), publicKey, urls);
         }
     }
 
     /// <summary>Paketi indirir; boyut ve SHA-256 tutmazsa dosyayı silip <see cref="UpdateException"/> verir.</summary>
-    public static string Download(Asset asset, string destDir, string userAgent, CancellationToken cancel = default)
+    /// <remarks>Toplam süre sınırsızdır (büyük dosya, yavaş bağlantı); ama başlıkları beklemek ve her tek okuma
+    /// <paramref name="timeout"/> ile sınırlıdır (Python'daki soket zaman aşımı gibi).</remarks>
+    public static string Download(Asset asset, string destDir, string userAgent, CancellationToken cancel = default,
+        TimeSpan? timeout = null)
     {
+        var limit = timeout ?? Timeout;
         Directory.CreateDirectory(destDir);
         var target = Path.Combine(destDir, asset.Name);
         var part = target + ".part";
         try
         {
-            using var client = CreateClient(userAgent, System.Threading.Timeout.InfiniteTimeSpan);
+            using var client = CreateClient(userAgent);
             using var request = new HttpRequestMessage(HttpMethod.Get, asset.Url);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
-            using var response = client.Send(request, HttpCompletionOption.ResponseHeadersRead, cancel);
-            response.EnsureSuccessStatusCode();
-            using var input = response.Content.ReadAsStream(cancel);
+            HttpResponseMessage response;
+            Stream input;
+            using (var headers = CancellationTokenSource.CreateLinkedTokenSource(cancel))
+            {
+                headers.CancelAfter(limit);
+                try
+                {
+                    response = client.Send(request, HttpCompletionOption.ResponseHeadersRead, headers.Token);
+                    response.EnsureSuccessStatusCode();
+                    input = response.Content.ReadAsStream(headers.Token);
+                }
+                catch (OperationCanceledException e) when (!cancel.IsCancellationRequested)
+                {
+                    throw new TimeoutException("Güncelleme sunucusu zamanında yanıt vermedi", e);
+                }
+            }
+            using var _ = response;
+            using var __ = input;
             using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long total = 0;
             using (var output = File.Create(part))
             {
                 var chunk = new byte[64 * 1024];
                 int read;
-                while ((read = ReadWithTimeout(input, chunk, cancel)) > 0)
+                while ((read = ReadWithTimeout(input, chunk, cancel, limit)) > 0)
                 {
                     total += read;
                     if (total > asset.Size)
@@ -167,11 +215,11 @@ public static class UpdateFeed
         }
     }
 
-    /// <summary>Tek bir okuma 30 sn'den uzun sürerse bağlantı kopmuş sayılır (toplam süre sınırsız).</summary>
-    private static int ReadWithTimeout(Stream input, byte[] buffer, CancellationToken cancel)
+    /// <summary>Tek bir okuma <paramref name="timeout"/>'tan uzun sürerse bağlantı kopmuş sayılır (toplam süre sınırsız).</summary>
+    private static int ReadWithTimeout(Stream input, byte[] buffer, CancellationToken cancel, TimeSpan timeout)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        cts.CancelAfter(Timeout);
+        cts.CancelAfter(timeout);
         try
         {
             return input.ReadAsync(buffer, cts.Token).AsTask().GetAwaiter().GetResult();

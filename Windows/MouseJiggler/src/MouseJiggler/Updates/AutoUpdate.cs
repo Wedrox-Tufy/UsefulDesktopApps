@@ -35,7 +35,7 @@ public sealed class AutoUpdate : IDisposable
         _installer = installer;
         _openUrl = openUrl;
         _env = env ?? Environment.GetEnvironmentVariable;
-        Updater = updaterFactory(e => _post(() => OnEvent(e)));
+        Updater = updaterFactory(e => _post(() => SafeOnEvent(e)));
     }
 
     public Updater Updater { get; }
@@ -84,6 +84,19 @@ public sealed class AutoUpdate : IDisposable
         }
     }
 
+    /// <summary>Python'daki gibi: olay işlenirken çıkan beklenmeyen bir hata uygulamayı düşürmez.</summary>
+    private void SafeOnEvent(UpdateEvent e)
+    {
+        try
+        {
+            OnEvent(e);
+        }
+        catch (Exception)
+        {
+            // Güncelleme isteğe bağlı bir özellik; bir sonraki denetim yeniden dener.
+        }
+    }
+
     /// <summary>Arayüz iş parçacığında çalışır.</summary>
     public void OnEvent(UpdateEvent e)
     {
@@ -111,7 +124,7 @@ public sealed class AutoUpdate : IDisposable
                     _installer(e.File!);
                 }
                 catch (Exception ex) when (ex is UpdateException or IOException or UnauthorizedAccessException
-                                               or System.ComponentModel.Win32Exception)
+                                               or System.ComponentModel.Win32Exception or InvalidOperationException)
                 {
                     ShowOffer(e.Manifest!, $"Güncelleme kurulamadı: {ex.Message}", force: true);
                     return;

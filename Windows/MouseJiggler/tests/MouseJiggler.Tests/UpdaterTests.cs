@@ -125,6 +125,9 @@ public sealed class FakeGitHub : IDisposable
     public string Url { get; }
     public string ReleasesJson { get; set; } = "[]";
     public int StatusOverride { get; set; }
+    /// <summary>Başlıkları ve ilk baytı gönderip sonra susan sunucu (takılan bağlantı).</summary>
+    public bool Stall { get; set; }
+    private readonly CancellationTokenSource _closing = new();
 
     public FakeGitHub()
     {
@@ -185,12 +188,33 @@ public sealed class FakeGitHub : IDisposable
             }
             context.Response.StatusCode = status;
             context.Response.ContentLength64 = body.Length;
+            if (Stall)
+            {
+                var stalled = context;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await stalled.Response.OutputStream.WriteAsync(body.AsMemory(0, 1));
+                        await stalled.Response.OutputStream.FlushAsync();
+                        await Task.Delay(Timeout.Infinite, _closing.Token);
+                    }
+                    catch (Exception)
+                    {
+                    }
+                });
+                continue;
+            }
             await context.Response.OutputStream.WriteAsync(body);
             context.Response.Close();
         }
     }
 
-    public void Dispose() => _listener.Close();
+    public void Dispose()
+    {
+        _closing.Cancel();
+        _listener.Close();
+    }
 }
 
 public sealed class NetworkTests
@@ -260,6 +284,36 @@ public sealed class NetworkTests
         Assert.Throws<UpdateException>(() => UpdateFeed.Download(good with { Size = 100 }, dir.Path, "test"));
         Assert.Empty(Directory.GetFiles(dir.Path)); // başarısız indirme hiçbir şey bırakmaz
         Assert.Null(UpdateFeed.VerifiedFile(good, dir.Path));
+    }
+
+    [Fact]
+    public void StalledServerTimesOut()
+    {
+        using var gh = new FakeGitHub { ReleasesJson = "[" + new string(' ', 1000) + "]", Stall = true };
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var e = Assert.Throws<TimeoutException>(() =>
+            UpdateFeed.FetchLatest("mouse-jiggler", "2.0.0", gh.Url, Fixtures.TestPublicKey, TimeSpan.FromSeconds(1)));
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(15));
+        Assert.StartsWith("Güncelleme sunucusuna ulaşılamadı", UpdateFeed.FriendlyError(e));
+
+        using var dir = new TempDir();
+        var content = new byte[4096];
+        var url = gh.AddFile("MouseJiggler-2.0.1-windows.exe", content);
+        var asset = new Asset("windows-exe", "MouseJiggler-2.0.1-windows.exe", url,
+            Convert.ToHexStringLower(SHA256.HashData(content)), content.Length);
+        watch.Restart();
+        Assert.Throws<TimeoutException>(() => UpdateFeed.Download(asset, dir.Path, "test", timeout: TimeSpan.FromSeconds(1)));
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(15));
+        Assert.Empty(Directory.GetFiles(dir.Path));
+    }
+
+    [Fact]
+    public void StrictBase64RejectsWhitespace()
+    {
+        Assert.Equal(new byte[] { 1, 2, 3 }, UpdateFeed.StrictBase64("AQID"));
+        Assert.Throws<FormatException>(() => UpdateFeed.StrictBase64("AQ ID"));
+        Assert.Throws<FormatException>(() => UpdateFeed.StrictBase64("AQID\n"));
+        Assert.Throws<FormatException>(() => UpdateFeed.StrictBase64("AQI*"));
     }
 
     [Fact]

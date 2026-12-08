@@ -18,7 +18,7 @@ internal static class Fixtures
     {
         var c = Signed.GetProperty("cases").GetProperty(label);
         return (Convert.FromBase64String(c.GetProperty("manifest").GetString()!),
-            Encoding.ASCII.GetBytes(c.GetProperty("signature").GetString()!),
+            Convert.FromBase64String(c.GetProperty("signature_file").GetString()!), // update.json.sig içeriği
             c.GetProperty("python").GetString()!);
     }
 
