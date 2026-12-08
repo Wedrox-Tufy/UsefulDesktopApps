@@ -1,0 +1,2 @@
+# İmzalı test dosyaları bayt bayt korunmalı: Windows'ta satır sonu dönüşümü imzayı bozar.
+tests/MouseJiggler.Tests/Fixtures/** -text
