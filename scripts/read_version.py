@@ -5,7 +5,8 @@
 
 Sürüm ``src/<paket>/__init__.py`` ya da (tek dosyalık uygulamalarda) uygulama klasöründeki bir ``.py``
 dosyasındaki ``__version__ = "X.Y.Z"`` satırından okunur. ``pyproject.toml`` varsa oradaki ``version`` aynı
-olmalıdır. Sürüm yalnızca sayılardan oluşmalı (Inno Setup'ın VersionInfoVersion kuralı).
+olmalıdır. .NET uygulamalarında (ör. MouseJiggler) sürüm ``src/<Proje>/<Proje>.csproj`` içindeki
+``<Version>X.Y.Z</Version>`` öğesidir. Sürüm yalnızca sayılardan oluşmalı (Inno Setup'ın VersionInfoVersion kuralı).
 Çıkış kodları: 1 = tutarsız ya da geçersiz sürüm, 2 = sürüm bulunamadı.
 """
 
@@ -17,15 +18,19 @@ import sys
 from pathlib import Path
 
 VERSION_LINE = re.compile(r'^__version__\s*=\s*"([^"]*)"', re.MULTILINE)
+CSPROJ_LINE = re.compile(r"<Version>([^<]*)</Version>")
 PYPROJECT_LINE = re.compile(r'^version\s*=\s*"([^"]*)"', re.MULTILINE)
 NUMERIC = re.compile(r"\d+(\.\d+){1,3}")
 
 
-def version_file(app: Path) -> Path | None:
-    candidates = sorted(app.glob("src/*/__init__.py")) + sorted(app.glob("*.py"))
-    for path in candidates:
+def version_file(app: Path) -> tuple[Path, re.Pattern[str]] | None:
+    """Sürümü taşıyan dosya ve sürümü bulan desen."""
+    for path in sorted(app.glob("src/*/__init__.py")) + sorted(app.glob("*.py")):
         if VERSION_LINE.search(path.read_text(encoding="utf-8")):
-            return path
+            return path, VERSION_LINE
+    for path in sorted(app.glob("src/*/*.csproj")):
+        if CSPROJ_LINE.search(path.read_text(encoding="utf-8")):
+            return path, CSPROJ_LINE
     return None
 
 
@@ -41,12 +46,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bump", action="store_true", help="sürümü bir yama artırıp dosyalara yaz")
     args = parser.parse_args(argv)
 
-    source = version_file(args.app)
-    if source is None:
-        print(f"{args.app}: __version__ bulunamadı", file=sys.stderr)
+    found = version_file(args.app)
+    if found is None:
+        print(f"{args.app}: __version__ / <Version> bulunamadı", file=sys.stderr)
         return 2
+    source, pattern = found
     text = source.read_text(encoding="utf-8")
-    version = VERSION_LINE.search(text).group(1)
+    version = pattern.search(text).group(1)
     if not NUMERIC.fullmatch(version):
         print(f"{source}: sürüm yalnızca sayılardan oluşmalı (ör. 1.2.3): {version!r}", file=sys.stderr)
         return 1
@@ -61,7 +67,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.bump:
         new = bump(version)
-        source.write_text(VERSION_LINE.sub(f'__version__ = "{new}"', text, count=1), encoding="utf-8")
+        replacement = f"<Version>{new}</Version>" if pattern is CSPROJ_LINE else f'__version__ = "{new}"'
+        source.write_text(pattern.sub(replacement, text, count=1), encoding="utf-8")
         if py_text is not None:
             pyproject.write_text(PYPROJECT_LINE.sub(f'version = "{new}"', py_text, count=1), encoding="utf-8")
         version = new

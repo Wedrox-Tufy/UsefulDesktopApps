@@ -41,7 +41,7 @@ UsefulDesktopApps/
 
 | Uygulama | Platform | Açıklama |
 |---|---|---|
-| [MouseJiggler](Windows/MouseJiggler) | Windows | Bilgisayar boştayken fareyi fark edilmeyecek kadar oynatır, ekranın kapanmasını ve uykuya geçmeyi engeller. Sistem tepsisinden yönetilir. |
+| [MouseJiggler](Windows/MouseJiggler) | Windows | Bilgisayar boştayken fareyi fark edilmeyecek kadar oynatır, ekranın kapanmasını ve uykuya geçmeyi engeller. Sistem tepsisinden yönetilir. Tek exe, C#/.NET 10. |
 | [ForceDelete](Windows/ForceDelete) | Windows | Gezgin'in silemediği dosya ve klasörleri sağ tık › *Kilidi aç ve sil* ile güvenli yoldan siler: kullanan programı bulup kapatır, izin/uzun yol/ayrılmış ad sorunlarını çözer, gerekirse yeniden başlatınca siler. Sistem konumlarına dokunmaz. |
 | [ClipboardManager](CrossPlatform/ClipboardManager) | Windows, macOS | Kopyalanan metinlerin şifreli, kalıcı geçmişini tutar; kısayolla açılan pencereden arayıp seçilen içeriği etkin uygulamaya yapıştırır. Tepsiden / menü çubuğundan yönetilir. |
 | [ImageToPdf](CrossPlatform/ImageToPdf) | Windows, macOS | Görselleri (JPEG, PNG, HEIC, WebP, TIFF…) istenen sırayla tek bir PDF'te birleştirir; sürükle-bırak ile sıralama, döndürme, sayfa boyutu/kenar boşluğu/kalite seçenekleri. |
@@ -67,7 +67,8 @@ Güncelleme her uygulamanın ayarlarından kapatılabilir ve elle "Güncellemele
 ### Sürüm yayınlama
 
 1. Uygulamanın sürümünü artır: `__version__` (ClipboardManager, ImageToPdf, ForceDelete için
-   `src/<paket>/__init__.py`, MouseJiggler için `jiggler.py`) ve varsa `pyproject.toml` içindeki `version`.
+   `src/<paket>/__init__.py`) ve varsa `pyproject.toml` içindeki `version`; MouseJiggler için
+   `src/MouseJiggler/MouseJiggler.csproj` içindeki `<Version>`.
    İkisi aynı olmalı ve yalnızca sayılardan oluşmalı (ör. `0.3.0`); CI bunu denetler.
 2. Değişikliği `main`'e gönder. Uygulamanın iş akışı testleri, paketlemeyi ve uçtan uca güncelleme testini
    (eski sürümü kurup yerel sahte bir sunucudan yeni sürüme güncellenmesini izler) her işletim sisteminde
@@ -85,7 +86,7 @@ Gerekli GitHub secret'ları (Settings › Secrets and variables › Actions):
 
 Anahtarlar `python scripts/generate_signing_keys.py --out <dosya>` ile üretilir; dosya yalnızca secret'lar
 eklenene kadar saklanır, depoya **asla** eklenmez. Açık anahtar her uygulamanın `updater.py`'sinde
-`PUBLIC_KEY_B64` olarak durur. İmza anahtarı değişirse eski sürümler yeni Release'leri doğrulayamaz; bu
+`PUBLIC_KEY_B64` olarak (MouseJiggler'da `Updates/UpdateFeed.cs` › `PublicKeyBase64`) durur. İmza anahtarı değişirse eski sürümler yeni Release'leri doğrulayamaz; bu
 durumda kullanıcılar bir kez elle güncellemelidir.
 
 **Geri alma:** Hatalı bir sürümün Release'i silinirse uygulamalar bir önceki Release'i en son sürüm sayar
@@ -101,6 +102,10 @@ Yeni yazılan her uygulamanın bu sistemi kullanması beklenir. Kontrol listesi:
    dosyasını uygulamanın paketine kopyala (yalnızca standart kütüphaneyi kullanır) ve yolunu
    [`scripts/check_updater_copies.py`](scripts/check_updater_copies.py) içindeki `COPIES` listesine ekle.
    Kopyalar birebir aynı kalmalı; değişiklik yaparsan `python scripts/check_updater_copies.py --sync` çalıştır.
+   .NET uygulamaları için güncelleyicinin C# karşılığı
+   [`Windows/MouseJiggler/src/MouseJiggler/Updates/`](Windows/MouseJiggler/src/MouseJiggler/Updates) altındadır;
+   aynı protokolü konuşur. `updater.py`'deki kurallar değişirse oradaki karşılıkları da değiştir (MouseJiggler
+   testleri Python güncelleyicisinin kararlarıyla karşılaştırma yapar).
 2. **Sürüm ve slug:** Tek bir `__version__` kaynağı belirle (`pyproject.toml` varsa aynı değeri taşısın;
    [`scripts/read_version.py`](scripts/read_version.py) denetler) ve küçük harfli, tireli bir slug seç
    (ör. `my-app`). Etiketler `my-app-v<sürüm>` olur.
@@ -123,7 +128,7 @@ Yeni yazılan her uygulamanın bu sistemi kullanması beklenir. Kontrol listesi:
    bölme: pencereli uygulamalarda güncellemeyi kapanışta kur. Örnekler:
    [`image_to_pdf/update_controller.py`](CrossPlatform/ImageToPdf/src/image_to_pdf/update_controller.py) (Qt),
    [`force_delete/update_controller.py`](Windows/ForceDelete/src/force_delete/update_controller.py) (tkinter),
-   [`jiggler.py`](Windows/MouseJiggler/jiggler.py) › `AutoUpdate` (tepsi).
+   [`AutoUpdate.cs`](Windows/MouseJiggler/src/MouseJiggler/Updates/AutoUpdate.cs) (C#, tepsi).
 7. **README:** Uygulamanın README'sine güncelleme davranışını, ayarı ve gizlilik notunu ("yalnızca sürüm
    bilgisi için GitHub'a bağlanır, kullanıcı verisi gönderilmez, ayarlardan kapatılabilir") yaz.
 8. **Veri uyumluluğu:** Yukarıdaki geri alma kuralına uy; ayar ve veri dosyalarında bir önceki sürümün

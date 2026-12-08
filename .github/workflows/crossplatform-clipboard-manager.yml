@@ -9,7 +9,6 @@ on:
       - "CrossPlatform/ClipboardManager/src/clipboard_manager/updater.py"
       - "CrossPlatform/ImageToPdf/src/image_to_pdf/updater.py"
       - "Windows/ForceDelete/src/force_delete/updater.py"
-      - "Windows/MouseJiggler/updater.py"
   pull_request:
     paths:
       - "CrossPlatform/ClipboardManager/**"
@@ -18,7 +17,6 @@ on:
       - "CrossPlatform/ClipboardManager/src/clipboard_manager/updater.py"
       - "CrossPlatform/ImageToPdf/src/image_to_pdf/updater.py"
       - "Windows/ForceDelete/src/force_delete/updater.py"
-      - "Windows/MouseJiggler/updater.py"
   workflow_dispatch:
 
 jobs:

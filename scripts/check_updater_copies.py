@@ -18,7 +18,6 @@ COPIES = [
     "CrossPlatform/ClipboardManager/src/clipboard_manager/updater.py",  # kaynak
     "CrossPlatform/ImageToPdf/src/image_to_pdf/updater.py",
     "Windows/ForceDelete/src/force_delete/updater.py",
-    "Windows/MouseJiggler/updater.py",
 ]
 
 

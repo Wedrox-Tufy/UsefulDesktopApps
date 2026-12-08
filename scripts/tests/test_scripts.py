@@ -176,6 +176,50 @@ def test_read_version_rejects_non_numeric(tmp_path):
     assert r.returncode == 1
 
 
+def make_dotnet_app(folder, version="2.0.0"):
+    project = folder / "src" / "MyApp"
+    project.mkdir(parents=True)
+    (project / "MyApp.csproj").write_text(
+        f'<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <Version>{version}</Version>\n'
+        "  </PropertyGroup>\n</Project>\n", encoding="utf-8")
+    return folder
+
+
+def test_read_version_dotnet_project(tmp_path):
+    r = run("read_version.py", make_dotnet_app(tmp_path))
+    assert (r.returncode, r.stdout.strip()) == (0, "2.0.0")
+
+
+def test_read_version_bump_dotnet_project(tmp_path):
+    app = make_dotnet_app(tmp_path, "2.0.9")
+    r = run("read_version.py", app, "--bump")
+    assert (r.returncode, r.stdout.strip()) == (0, "2.0.10")
+    text = (app / "src" / "MyApp" / "MyApp.csproj").read_text(encoding="utf-8")
+    assert "<Version>2.0.10</Version>" in text and text.count("<Version>") == 1
+
+
+def test_read_version_dotnet_rejects_non_numeric(tmp_path):
+    assert run("read_version.py", make_dotnet_app(tmp_path, "2.0.0-beta")).returncode == 1
+
+
+def test_read_version_real_mouse_jiggler():
+    r = run("read_version.py", ROOT / "Windows" / "MouseJiggler")
+    assert r.returncode == 0 and r.stdout.strip().count(".") == 2
+
+
+def test_mouse_jiggler_csharp_updater_matches_python_constants():
+    """C# güncelleyicisi (MouseJiggler) Python'la aynı anahtar, depo ve ortam değişkenlerini kullanmalı."""
+    import re
+
+    source = (ROOT / "Windows" / "MouseJiggler" / "src" / "MouseJiggler" / "Updates" / "UpdateFeed.cs").read_text("utf-8")
+    consts = dict(re.findall(r'public const string (\w+) = "([^"]*)";', source))
+    assert consts["PublicKeyBase64"] == updater.PUBLIC_KEY_B64
+    assert consts["Repo"] == updater.REPO
+    assert consts["DefaultFeed"] == updater.DEFAULT_FEED
+    assert (consts["EnvFeed"], consts["EnvPubKey"], consts["EnvDisable"], consts["EnvSmoke"]) == (
+        updater.ENV_FEED, updater.ENV_PUBKEY, updater.ENV_DISABLE, updater.ENV_SMOKE)
+
+
 # --- e2e_update.py -------------------------------------------------------------------------------------- #
 
 sys.path.insert(0, str(SCRIPTS))

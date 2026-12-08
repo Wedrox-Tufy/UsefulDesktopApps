@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "app": "mouse-jiggler",
+  "version": "1.0.0",
+  "published_at": "2026-12-06T10:36:32Z",
+  "notes_url": "https://github.com/Wedrox-Tufy/UsefulDesktopApps/releases/tag/mouse-jiggler-v1.0.0",
+  "assets": {
+    "windows-exe": {
+      "name": "MouseJiggler-1.0.0-windows.exe",
+      "sha256": "19de6c3969060b23594c5adf5a810033ee914225ea092d5ebc9f92f7c0eb3713",
+      "size": 16656342
+    }
+  }
+}

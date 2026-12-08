@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- Linux/macOS'ta da derlenebilsin (testler ve hızlı kontrol için); çalıştırmak yalnızca Windows'ta. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>MouseJiggler</RootNamespace>
+    <AssemblyName>MouseJiggler</AssemblyName>
+
+    <!-- Sürüm: yalnızca sayılardan oluşur; scripts/read_version.py buradan okur ve CI'da artırır. -->
+    <Version>2.0.0</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>Mouse Jiggler</Product>
+    <Company>UsefulDesktopApps</Company>
+    <Description>Bilgisayar boştayken fareyi fark edilmeyecek kadar oynatır ve ekranın kapanmasını engeller.</Description>
+    <Copyright>Copyright (c) 2026 Bilge Tufan Özdemir</Copyright>
+
+    <ApplicationIcon>MouseJiggler.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationVisualStyles>true</ApplicationVisualStyles>
+
+    <!-- Tek, kendi başına çalışan exe: .NET çalışma zamanı içine gömülür, bilgisayarda kurulu olması gerekmez.
+         Otomatik güncelleme yalnızca bu tek dosyayı değiştirir. Paket kendini geçici bir klasöre açmaz. -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,33 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Uygulamanın Windows'a bağlı olmayan kodu (Core/, Updates/, NativeMethods.cs) bu projeye bağlantı olarak eklenir.
+    Böylece testler Windows'a ihtiyaç duymadan her işletim sisteminde çalışır; CI bunları gerçek Windows'ta da çalıştırır.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>MouseJiggler.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../src/MouseJiggler/Core/**/*.cs" LinkBase="App/Core" />
+    <Compile Include="../../src/MouseJiggler/Updates/**/*.cs" LinkBase="App/Updates" />
+    <Compile Include="../../src/MouseJiggler/NativeMethods.cs" Link="App/NativeMethods.cs" />
+    <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>
